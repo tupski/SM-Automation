@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none';">
+  <meta name="theme-color" content="#f4f1ea">
+  <title>SM Automation | Foundation</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="app-frame">
+    <aside class="sidebar" aria-label="Application sections">
+      <a class="brand" href="#overview" aria-label="SM Automation overview">
+        <span class="brand-mark" aria-hidden="true">SM</span>
+        <span class="brand-name">SM Automation</span>
+      </a>
+      <p class="nav-caption">WORKSPACE</p>
+      <nav class="navigation" aria-label="Workspace">
+        <a class="nav-link is-current" href="#overview" aria-current="page"><span class="nav-glyph" aria-hidden="true">⌂</span>Overview</a>
+      </nav>
+      <p class="nav-caption roadmap-caption">ROADMAP</p>
+      <nav class="navigation roadmap" aria-label="Coming soon">
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">◎</span>Accounts <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">⌁</span>Proxies <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">▤</span>Content manager <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">▦</span>Calendar <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">≡</span>Queue manager <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">◷</span>History and analytics <span class="soon">Coming soon</span></span>
+        <span class="nav-link unavailable"><span class="nav-glyph" aria-hidden="true">⚙</span>Settings <span class="soon">Coming soon</span></span>
+      </nav>
+      <div class="sidebar-foot"><span class="status-dot" aria-hidden="true"></span><span>Local desktop workspace</span></div>
+    </aside>
+    <main id="overview" class="main-content">
+      <header class="topbar"><span>Workspace / Overview</span><span class="foundation-tag">FOUNDATION</span></header>
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">SM AUTOMATION</p>
+        <h1 id="page-title">A clear starting point.</h1>
+        <p class="intro-copy">Application foundation is ready. Existing workflows need staged migration before they can run inside this isolated renderer.</p>
+      </section>
+      <section class="release-panel" aria-labelledby="release-title">
+        <div class="release-heading">
+          <div><p class="section-kicker">CURRENT RELEASE</p><h2 id="release-title">Electron foundation</h2></div>
+          <span class="release-state"><span class="status-dot" aria-hidden="true"></span>Shell active</span>
+        </div>
+        <p class="release-copy">This workspace currently contains the secure application shell and a narrow application-info bridge. No account, publishing, import, queue, storage, or proxy operation is connected yet.</p>
+        <div class="release-rule"></div>
+        <div class="release-meta"><span>Application</span><strong id="app-version">Loading local application details…</strong></div>
+      </section>
+      <section class="scope-section" aria-labelledby="scope-title">
+        <div class="section-head"><div><p class="section-kicker">MIGRATION STATUS</p><h2 id="scope-title">Next destinations</h2></div><p class="section-note">Roadmap items stay inactive until implemented.</p></div>
+        <div class="scope-list">
+          <article class="scope-row"><span class="scope-index">01</span><div><h3>Account sessions</h3><p>Authorized account ownership and session state</p></div><span class="row-state">Coming soon</span></article>
+          <article class="scope-row"><span class="scope-index">02</span><div><h3>Content workflows</h3><p>Drafts, previews, approvals and media</p></div><span class="row-state">Coming soon</span></article>
+          <article class="scope-row"><span class="scope-index">03</span><div><h3>Operations</h3><p>Queues, scheduling, history and monitoring</p></div><span class="row-state">Coming soon</span></article>
+        </div>
+      </section>
+      <footer class="main-footer"><span>SM Automation</span><span>Phase 1 shell</span></footer>
+    </main>
+  </div>
+</body>
+</html>

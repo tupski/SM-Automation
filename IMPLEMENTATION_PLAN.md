@@ -2,7 +2,9 @@
 
 ## Status and scope
 
-Planning artifact only. No application implementation, dependency installation, database creation, live account/service access, or runtime/build test performed for this plan update. Root `AGENTS.md` states product requirements; this plan records existing repository evidence and a proposed phased path. Recheck source anchors before each implementation phase because line numbers can move.
+Implementation status: Phase 1 foundation work started on branch `refactor/electron-foundation`. The secure shell is the current manifest entry point. Existing legacy files remain unchanged and recoverable; their workflows are not connected to the new renderer. Static source checks pass. Electron startup attempted through `npm start` and `node_modules\\.bin\\electron.cmd .`; both loaded Node.js v18 with Electron APIs unavailable (`app` is undefined). No packaged smoke, GUI click-through, session persistence, or performance check completed. Phase 1 gate remains open until runtime startup and IPC/navigation checks run in a supported Electron environment, and staged capability migration/session effects receive review.
+
+This plan began as a planning artifact. Phase 1 foundation now implemented on `refactor/electron-foundation`; no dependency installation, database creation, live account/service access, or successful Electron runtime check occurred. Recheck source anchors before each implementation phase because line numbers can move.
 
 Supported platforms are Facebook, Instagram, Threads, and TikTok only. WhatsApp, myBCA, Carousell, and every other legacy integration are outside target scope and must be removed in a future migration only after dependency and regression checks establish safe removal. Keep current implementations until their removal phase is validated; do not extend them.
 
@@ -70,6 +72,8 @@ Proposed navigation: Dashboard, Accounts, Proxies, Content Manager, Media Librar
 Phases proceed in this order. Each phase needs scope review before code changes; structural work needs plan acceptance under `AGENTS.md`. A failed gate stops migration of that slice; retain legacy path until discrepancy is resolved. No phase authorizes live accounts or service testing. SQLite driver and proxy implementation selection depend on compatibility assessment, and both must align with the current Electron/electron-builder toolchain unless approved changes establish otherwise.
 
 ### Phase 1: Electron architecture and security
+
+**Implementation note:** manifest now points to `src/main/index.cjs`; preload exposes only `app:get-info`; renderer is a local static shell with local-only CSP. Main denies non-app navigation, new windows, webviews, and permissions. This establishes a secure baseline but does not migrate legacy workflows. See README Phase 1 section for incompatibility inventory. Static checks pass. Runtime gate remains open: launching through the current tool invokes Node.js v18 with Electron APIs unavailable (`app` is undefined), so window, IPC, navigation, session and packaged checks remain unverified.
 
 **Depends on:** plan acceptance and workflow/security boundary inventory. **Work:** establish explicit preload API and validated IPC in main; migrate renderer capabilities incrementally; target `nodeIntegration: false`, `contextIsolation: true`, and `sandbox: true` where compatible. Bound navigation, windows, external URLs, webview origins/permissions, and filesystem selection. Assess webview necessity, session partition effects, CDN replacement and CSP. Do not silently change persisted sessions or remove supported workflows.
 
@@ -165,6 +169,7 @@ Proposed navigation and roadmap are listed in Section 2. Do not imply roadmap fe
 - Unit checks for pure parsers/templates/state transitions; migration checks against temporary local DB; IPC boundary checks; adapter contract checks with fake transports; packaging smoke checks on supported OS/architectures.
 - Check failure paths: malformed workbook, missing photo, invalid IPC, unavailable safe storage, DB corruption/restore, interrupted job, unavailable login, user-required verification, proxy connection failure, unsupported proxy auth, and unexpected IP change.
 - Never describe static inspection as runtime validation. Do not install packages or run external-service flows without implementation authorization and appropriate test environment.
+- Phase 1 foundation: `npm run check:foundation` passed; `node --check` passed for main, preload and renderer JavaScript. Electron startup attempted with `npm start` and direct `electron.cmd`, both failed before app initialization because Electron APIs were unavailable in the Node.js v18 process. No GUI, package, IPC behavior, navigation behavior, legacy regression or performance result verified.
 - Compare startup median and representative peak memory against measured baseline using same machine, Electron build, dataset and workflow. Also record idle/active CPU and RAM. Target no more than 10% regression in startup median or representative peak memory unless measured security/reliability need is reviewed and approved. Report sample count, method and measurements; no unsupported performance claims.
 
 ## 6. Approvals and unresolved validation

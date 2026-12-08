@@ -1,10 +1,11 @@
 {
   "name": "fb-lite-grid-app-final",
   "version": "1.0.0",
-  "description": "Facebook Lite Multi-Session Automation with Electron",
-  "main": "main.js",
+  "description": "SM Automation desktop foundation",
+  "main": "src/main/index.cjs",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "check:foundation": "node scripts/check-foundation.cjs"
   },
   "keywords": [],
   "author": "",
