@@ -33,7 +33,7 @@ Do not start a full rewrite or remove useful workflows without dependency and re
 - Avoid React, Vue, Angular, Next.js, Nuxt, Livewire, Inertia, unnecessary state-management frameworks, backend servers, and cloud databases for core local functionality.
 - Do not introduce TypeScript or a bundler without a concrete requirement and approval.
 
-Current manifest uses CommonJS entry point `main.js`, script `start` only, Electron `^28.2.0`, `electron-builder ^24.9.0`, and `xlsx ^0.18.5`; lockfile resolves Electron 28.3.3, electron-builder 24.13.3, and xlsx 0.18.5. No database or proxy driver is declared. Keep recommendations aligned with current manifest until planned dependencies are approved.
+Current manifest uses CommonJS entry point `src/main/index.cjs`; scripts include desktop `start`, browser `web`, `check:foundation`, and `check:hybrid`. Electron is `^28.2.0`, `electron-builder ^24.9.0`, and `xlsx ^0.18.5`; lockfile remains unchanged. No database or proxy driver is declared. TASK 007 added no dependencies. Electron runtime remains unverified on the current host; browser server checks do not verify packaged Electron behavior.
 
 ## 4. Architecture principles
 
@@ -52,7 +52,7 @@ tests/       unit, migration, integration, packaging checks
 
 - Main process owns database access, credentials, proxy connections, scheduling, and privileged operations.
 - Renderer must not access Node.js APIs directly.
-- Use an explicit preload API, context isolation, and validated, narrow IPC.
+- Use an explicit preload API, context isolation, and validated, narrow IPC. Current hybrid app contract exposes only `getInfo`, `getVersion`, and `getHealth`.
 - Keep domain logic outside UI components.
 - Validate inputs at trust boundaries; fail closed on invalid requests.
 - Isolate platform adapters and contain adapter failures.
@@ -116,7 +116,7 @@ Roadmap capabilities:
 - Configurable Retry Policy.
 - Platform-specific Content Preview.
 
-Proposed navigation: Dashboard, Accounts, Proxies, Content Manager, Media Library, Content Calendar, Queue Manager, Posting History, Analytics, Plugins, Settings. Keep navigation destinations aligned with implemented release scope; label unimplemented roadmap destinations as coming soon or omit them until built.
+Hybrid shell navigation: Dashboard, Accounts, Proxies, Content Manager, Media Library, Content Calendar, Queue Manager, Posting History, Analytics, Plugins, Settings. Dashboard is current implemented destination; other routes display Coming soon placeholders. Workflow parity is limited to shared shell and runtime metadata; legacy feature workflows remain disconnected.
 
 Provide consistent statuses, search/filtering, empty/loading/error states, destructive-action confirmation, and desktop-window responsiveness. Keep UI lightweight: avoid unnecessary animation, large UI libraries, excessive DOM work, and unbounded concurrency.
 
@@ -144,7 +144,7 @@ Current `main.js` enables `nodeIntegration`, disables `contextIsolation`, and en
 5. Add/run relevant checks when implementation is authorized. Never claim an unrun check passed.
 6. Report changed files, test and packaging results, risks, and unresolved validation.
 
-Documentation/planning may proceed without code changes. Structural refactor begins only after plan acceptance. Review migrations before destructive schema changes. Remove unsupported integrations only after dependency and regression checks; retain current implementations until that removal phase is approved and safe. Native SQLite adoption requires packaged Electron smoke test on each supported OS/architecture before release. Do not install dependencies, access live accounts/services, publish, commit, or push without explicit task authorization.
+Documentation/planning may proceed without code changes. Structural refactor requires plan acceptance; TASK 007 implementation was explicitly authorized. Review migrations before destructive schema changes. Remove unsupported integrations only after dependency and regression checks; retain current implementations until that removal phase is approved and safe. Native SQLite adoption requires packaged Electron smoke test on each supported OS/architecture before release. Do not install dependencies, access live accounts/services, publish, commit, or push without explicit task authorization. TASK 007 added no dependencies, SQLite, or feature workflows.
 
 ## 12. Definition of done
 

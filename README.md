@@ -1,83 +1,62 @@
 # SM Automation
 
-Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform, mengimpor listing dari Excel, dan membuka tampilan beberapa akun. Ringkasan fitur di bawah berasal dari inspeksi kode, bukan uji layanan.
+Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform, mengimpor listing dari Excel, dan membuka tampilan beberapa akun. Ringkasan fitur legacy berasal dari inspeksi kode, bukan uji layanan.
 
 ## Setup berdasarkan repo
 
 1. Siapkan Node.js dan npm di Windows. Repo tidak menetapkan versi Node.js di manifest; versi host yang cocok belum diuji.
-2. Gunakan dependensi yang sudah tersedia. Lockfile v3 mengunci Electron 28.3.3, SheetJS `xlsx` 0.18.5, dan electron-builder 24.13.3 ([manifest](package.json#L5-L18), [lockfile](package-lock.json)).
-3. `npm start` memilih entry point baru [`src/main/index.cjs`](src/main/index.cjs) dan shell [`src/renderer/index.html`](src/renderer/index.html). Startup runtime dicoba, tetapi lingkungan ini menjalankan Node.js v18 tanpa Electron API; hasilnya gagal sebelum jendela dibuat. Lihat status checks Phase 1 di bawah.
-4. Simpan workbook operasional dan foto rujukannya secara lokal. [Template posting](treepark%20BSD%20SM.xlsx) tetap diabaikan Git: belum ada bukti aman dibagikan atau wajib menjadi aset repo. Gunakan fixture sintetis untuk pengujian bersama.
+2. Gunakan dependensi yang sudah tersedia. Lockfile v3 mengunci Electron 28.3.3, SheetJS `xlsx` 0.18.5, dan electron-builder 24.13.3 ([manifest](package.json), [lockfile](package-lock.json)).
+3. Desktop: `npm start` memilih entry point `src/main/index.cjs` dan shell `src/renderer/index.html`. Electron runtime belum tervalidasi pada host ini. Phase 2 mencari `node:sqlite` dan menonaktifkan persistence bila driver tidak ada; Electron 28 belum punya driver tervalidasi, jadi production DB persistence tidak tersedia dan tidak boleh diasumsikan.
+4. Browser lokal: set `PORT` ke integer 1..65535, lalu jalankan `npm run web`. Server bind hanya ke `127.0.0.1`; port terpakai menghasilkan error `EADDRINUSE`, tanpa fallback.
+5. API read-only: `GET /api/health`, `GET /api/app-info`, `GET /api/version`. API memeriksa `Host`, mewajibkan Origin same-origin atau Fetch Metadata `same-origin`, tidak mengaktifkan CORS, dan tidak menyediakan endpoint mutasi.
+6. `npm run check:foundation` mempertahankan pemeriksaan foundation; `npm run check:hybrid` memeriksa arsitektur dan interaksi HTTP lokal; `npm run check:phase2` memeriksa repository memakai `node:sqlite` Node.js 24 sebagai fixture driver saja.
+7. Simpan workbook operasional dan foto rujukannya secara lokal. Template posting tetap diabaikan Git jika belum aman dibagikan. Gunakan fixture sintetis untuk pengujian.
 
-## Perilaku yang teramati
+## Hybrid desktop dan browser
 
-- Entry point legacy [`main.js`](main.js) mengaktifkan integrasi Node, mematikan isolasi konteks, dan mengaktifkan webview. Entry point baru tidak memakai konfigurasi itu; legacy renderer tetap utuh untuk referensi dan belum dijalankan lewat shell aman.
-- Impor listing menerima pilihan berkas lokal, membaca worksheet pertama menurut urutan workbook, bukan berdasarkan nama, lalu mengubahnya menjadi larik baris dengan nilai mentah dan default kosong. Setelah parsing berhasil dan menghasilkan data, kode memilih baris pertama untuk mengisi form; impor sendiri bukan publikasi ([input](index.html#L222), [impor](index.html#L1430-L1457), [pengisian form](index.html#L1612)). SheetJS dicoba dari dependensi lokal, dengan cabang pemuatan alternatif ([inisialisasi](index.html#L665-L670), [loader](index.html#L1351-L1371)).
-- Foto rujukan dari Excel dipisah dengan titik koma atau baris baru. Direktori workbook menjadi basis untuk nama berkas relatif jika path workbook tersedia. Path dan aset operasional aktual tidak diuji ([resolusi foto](index.html#L1444-L1446), [resolver](index.html#L1497)).
-- Marketplace, Share Grup, dan Inbox memakai grup sesi Facebook yang aktif. Pilihan sesi dan mode terpisah dari kolom akun workbook ([`index.html`](index.html:993), [`index.html`](index.html:3458)).
-- Antrean Marketplace hanya mengambil baris dengan judul **dan** harga. Layar yang belum login tidak dijamin dilewati: antrean memanggil penantian kesiapan tanpa batas waktu, sehingga bisa tertahan ([`index.html`](index.html:4054), [`index.html`](index.html:1324), [`index.html`](index.html:4076)).
-- Tab yang didefinisikan: Facebook, WhatsApp 1, WhatsApp 2, TikTok, Instagram, Threads, myBCA, Laporan, Meta Biz, dan Carousell ([`index.html`](index.html:5381)). Carousell punya panel dan impor Excel untuk iklan; tindak lanjut WhatsApp punya importer sendiri. Kontrak workbook listing Marketplace tidak otomatis berlaku untuk alur tersebut ([`index.html`](index.html:5903), [`index.html`](index.html:6009), [`index.html`](index.html:6968)).
-- Laporan punya jalur pengiriman tersendiri. Status sinkron di UI tidak membuktikan data sampai ke Google Sheets ([`index.html`](index.html:7473), [`index.html`](index.html:7482)).
+Entry point Electron ada di `src/main/index.cjs`, preload sempit di `src/preload/index.cjs`, app contract/services di `src/shared/`, dan renderer bersama di `src/renderer/`. Electron memakai `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, menonaktifkan webview, dan memeriksa BrowserWindow, main frame, serta URL dokumen untuk tiap IPC. Preload hanya menyediakan `getInfo`, `getVersion`, `getHealth`.
 
-### Kontrak template listing
+Mode browser memakai `src/main/local-server.cjs` dengan Node.js bawaan. Server memerlukan `PORT`, bind eksklusif loopback, exact Host allowlist (`localhost:<port>` dan `127.0.0.1:<port>`), pemeriksaan same-origin Origin untuk API, GET-only routes, MIME allowlist, dan CSP/nosniff/referrer headers. Static assets hanya dari `src/renderer/`; encoded separators dan traversal ditolak. Shutdown menangani SIGINT/SIGTERM.
 
-Dibaca lokal, read-only, lewat ZIP/XML. Worksheet berurutan: **Data**, **Petunjuk**. Keduanya terlihat. **Petunjuk** berisi judul dan teks instruksi, tanpa formula atau aturan validasi yang ditemukan; importer listing tidak membacanya. Workbook punya data operasional dan cache formula, bukan fixture publik.
+Shared shell menyediakan Dashboard, Accounts, Proxies, Content manager, Media library, Content calendar, Queue manager, Posting history, Analytics, Plugins, dan Settings. Dashboard membaca metadata aplikasi dan health melalui adapter runtime. Semua destinasi lain punya route nyata dengan status Coming soon. Feature parity saat ini terbatas pada shell dan metadata runtime. Legacy workflows belum dimigrasikan.
 
-| Kolom Data | Header | Tipe sel teramati | Pemetaan dalam kode |
-| --- | --- | --- | --- |
-| A | akun | Teks | Diabaikan; bukan sumber pilihan akun. |
-| B | kategori | Teks | kategori listing (`category`). |
-| C | judul | Teks | judul (`title`). |
-| D | harga | Numerik | harga (`price`), dinormalisasi menjadi string digit. |
-| E | lokasi | Teks | lokasi (`location`). |
-| F | keterangan | Hasil formula tersimpan sebagai teks | deskripsi (`desc`). |
-| G | foto | Hasil formula tersimpan sebagai teks | spesifikasi foto (`photos`), bukan gambar tertanam. |
+**Batas runtime:** Electron startup, preload di proses Electron sesungguhnya, packaged build, sesi, click-through GUI, legacy regression, dan kinerja belum diverifikasi. Percobaan startup sebelumnya menjalankan Node.js v18 tanpa Electron API (`app` undefined). Browser API automated checks tidak membuktikan runtime Electron.
 
-- Kolom H–K berisi sel tambahan tanpa header pada baris pertama: H/J/K teks, I numerik. Tidak dipetakan untuk template ini. Sel kosong tidak dihitung sebagai tipe. Formula tidak dihitung ulang oleh alur impor yang terlihat; hasil bergantung pada nilai yang tersedia saat baca.
-- Validasi workbook: daftar inline di B2:B500, kosong diizinkan. Parser tidak menjalankan validasi daftar Excel tersebut. Tidak ditemukan aturan validasi lain pada dua worksheet dalam XML yang diperiksa.
-- Parser menormalkan header lalu memakai alias; deteksi header perlu alias judul atau harga. Tanpa header, fallback posisional hanya untuk kategori, judul, harga, lokasi, keterangan. Parser mempertahankan baris jika judul **atau** harga terisi setelah normalisasi. Antrean mensyaratkan keduanya ([`index.html`](index.html:1374), [`index.html`](index.html:4054)).
+## Perilaku legacy yang teramati
 
-## Cakupan dan batas audit
+- Entry point legacy `main.js` mengaktifkan integrasi Node, mematikan isolasi konteks, dan mengaktifkan webview. Legacy renderer tetap utuh sebagai referensi dan tidak dimuat oleh shell baru.
+- Impor listing menerima berkas lokal, membaca worksheet pertama menurut urutan workbook, lalu memetakan header dan positional fallback. Saat parsing menghasilkan data, baris pertama dapat mengisi form; impor sendiri bukan publikasi.
+- Foto rujukan Excel dipisah memakai titik koma atau baris baru. Direktori workbook menjadi basis path relatif bila tersedia.
+- Marketplace, Share Grup, dan Inbox memakai grup sesi Facebook aktif. Antrean Marketplace mengambil baris dengan judul dan harga; penantian kesiapan lama tidak memiliki batas waktu.
+- Legacy tabs mencakup Facebook, WhatsApp, TikTok, Instagram, Threads, myBCA, laporan, Meta Biz, dan Carousell. Unsupported integrations tidak diperluas. Penghapusan kelak perlu dependency dan regression checks.
+- Laporan memiliki jalur pengiriman tersendiri. Status sinkron UI tidak membuktikan penerimaan Google Sheets.
 
-Audit awal membaca berkas legacy sebelum Phase 1. Penjelasan lama di bawah tetap merujuk perilaku source legacy, bukan shell aktif baru.
+## Kontrak template listing
 
-| Cakupan | Status dan batas |
-| --- | --- |
-| [Manifest](package.json), [lockfile](package-lock.json) | Manifest dibaca; lockfile tidak diubah; startup runtime dicoba. Tidak mengaudit tiap paket transitif atau packaging. |
-| [Proses utama](main.js), [salinan teks](main.js.txt), [skrip lama](renderer.js), [CSS lama](style.css) | Berkas dibaca; skrip navigasi dan CSS lama tidak ditemukan sebagai referensi berkas di halaman aktif. Salinan teks bukan entry point dan tidak mengaktifkan opsi webview seperti entry point aktif. |
-| [HTML aktif](index.html), [HTML cadangan](backup/index.html) | Kedua berkas dibaca utuh oleh pemeriksaan statis; inspeksi terarah pada entry point, impor, sesi, dan batas fitur. Cadangan juga punya importer worksheet pertama ([bukti](backup/index.html#L974-L975)); bukan entry point. Belum ada review manual tiap baris atau runtime. |
-| [Gambar Bassura](Sewa%20Apartemen%20Bassura%20City%20Premium.png), [stiker promosi](Stiker%20Promosi%20Sewa%20Apartemen%20Harian.png) | Hanya metadata yang diperiksa. Signature gambar Bassura bukan PNG meski ekstensinya PNG; format belum terverifikasi. Stiker punya signature PNG dan dimensi header 1254 × 1254. Kedua aset tidak dirender; isi visual tidak diverifikasi. |
-| [Template posting](treepark%20BSD%20SM.xlsx) | Struktur workbook, sheet, header, tipe sel terisi, formula, dan aturan validasi diperiksa. Tidak menyalin baris data, isi daftar validasi, path aktual, atau kredensial. |
-| Workbook lain, lock Office, metadata Git, dependensi terpasang | Workbook lain dan lock Office hanya diinventaris berdasarkan nama/ukuran. Metadata Git dan dependensi terpasang tidak dibaca isinya; Git dipakai untuk status, daftar tracked, dan aturan ignore. |
-| Regresi parser | Lulus uji offline sebelum Phase 1 dengan potongan parser legacy dan data sintetis. Tidak menjalankan workflow parser melalui shell baru. |
+Workbook listing legacy memakai `kategori`, `judul`, `harga`, `lokasi`, `keterangan`, dan `foto`. Parser membaca worksheet pertama, menormalkan alias header dan menggunakan fallback posisi untuk sebagian kolom. Nilai formula bergantung pada cache workbook. Queue legacy mewajibkan judul dan harga. Perilaku ini belum dipindah ke shell hybrid.
 
-Tidak ada instalasi paket, login, posting, pengiriman laporan, atau aksi eksternal. Startup Electron dicoba dan gagal karena Electron API tidak tersedia di proses Node.js v18 yang dijalankan lingkungan ini. Inspeksi kode bukan bukti bahwa layanan atau integrasi berfungsi. Aturan di [`.gitignore`](.gitignore:1) tidak mengeluarkan berkas yang sudah dilacak dari indeks. Berkas yang tidak diabaikan belum tentu aman dibagikan.
+## Audit dan batas cakupan
 
-## Implementasi Phase 1
+Audit awal membaca berkas legacy sebelum Phase 1. File root `main.js`, `main.js.txt`, `index.html`, `renderer.js`, dan `style.css` tidak diubah oleh TASK 007. Workbook operasional dan aset lokal bukan fixture publik. Pemeriksaan statis bukan bukti integrasi layanan.
 
-Fondasi Electron Phase 1 sekarang menjadi entry point manifest. `main.js`, `main.js.txt`, `index.html`, `renderer.js`, dan `style.css` tetap utuh sebagai jalur lama yang dapat dipulihkan, tetapi tidak dimuat oleh entry point baru. Jika dibandingkan dengan perilaku lama, ini berarti workflow lama belum tersedia dalam shell baru.
+Tidak ada dependency installation, login, posting, pengiriman laporan, atau aksi eksternal. Phase 2 menyediakan schema v1 dan driver-injected repository untuk accounts, sessions, profiles, proxies, assignments, proxy connection history, app settings, serta encrypted secret blobs. Secrets memakai safeStorage boundary dan writes fail closed bila encryption tidak tersedia. Electron main menentukan lokasi `app.getPath('userData')/data/app.sqlite`, tetapi Electron 28 belum punya SQLite driver tervalidasi pada host ini; production persistence tidak tersedia atau terbukti. Node.js 24 `node:sqlite` checks hanya memvalidasi repository sebagai fixture. DB dan secret API tidak tersedia di renderer, preload, atau localhost metadata API. Dependencies dan lockfile tidak berubah. Tidak ada UI, TOTP, Phase 3, backup/restore, atau migrasi dari legacy storage.
 
-Entry point baru berada di `src/main/index.cjs`, preload sempit di `src/preload/index.cjs`, dan shell statis di `src/renderer/`. BrowserWindow mematikan `nodeIntegration`, mengaktifkan `contextIsolation` dan `sandbox`, serta menonaktifkan webview. Preload hanya menyediakan `getAppInfo`; handler memeriksa frame pengirim. Navigasi keluar, jendela baru, webview, dan permintaan izin ditolak. CSP renderer membatasi sumber ke berkas lokal.
+## Implementasi Phase 1 dan TASK 007
 
-### Ketidakcocokan dan migrasi lanjutan
+TASK 007 menambah shared contract/services, tiga runtime methods, Electron IPC validation, browser fetch adapter fail-closed untuk konteks Electron tanpa preload, localhost API, static asset protections, shared shell/navigation, `web`, dan `check:hybrid`. Browser shell/API berjalan, runtime Electron tetap belum tervalidasi dan Phase 1 runtime gate tetap terbuka.
 
-HTML lama bergantung pada `require`, webview persisten, pembuatan preload sementara, pop-out dengan opsi Node, CDN Tailwind/Font Awesome/SheetJS, akses filesystem, dan renderer inline besar. Ketergantungan tersebut tidak kompatibel dengan renderer terisolasi dan CSP baru. Tidak ada workflow lama yang dimuat sebagian atau dinyatakan lulus. Migrasi perlu memindahkan setiap kapabilitas melalui preload dan IPC tervalidasi, mengaudit izin/origin webview serta efek partition sesi, mengganti aset CDN, dan menambah CSP secara bertahap sebelum workflow disambungkan kembali. Jangan aktifkan kembali akses Node renderer atau webview lama sebagai jalan pintas.
+### Alasan desain
 
-Shell menandai Accounts, Proxies, Content manager, Calendar, Queue manager, History and analytics, dan Settings sebagai “Coming soon”. Tidak ada penyimpanan, impor, akun, TOTP, proxy, media, antrean, penjadwal, adapter, analytics, atau plugin dalam implementasi Phase 1.
-
-**Alasan desain:** palet hijau tanah dengan aksen bata memberi identitas hangat untuk alat kerja lokal; sidebar memisahkan navigasi aktif dari roadmap; tipografi sans menjaga pemindaian cepat; satu panel rilis menjadi fokus; gerak dibatasi agar shell desktop tetap ringan. Reading: desktop automation workspace untuk operator, visual language editorial utilitarian, ENERGY 1 / RHYTHM 2 / MOTION 1.
+Palet hijau tanah dan aksen bata berasal dari shell yang ada; sidebar memisahkan Dashboard aktif dari roadmap; sans-serif menjaga pemindaian; layout tunggal mengurangi beban navigasi; motion hanya pada state interaksi. Reading: desktop automation workspace untuk operator, visual language editorial utilitarian, ENERGY 1 / RHYTHM 1 / MOTION 1.
 
 ### Checks dan batas bukti
 
-Pemeriksaan `npm run check:foundation`, `node --check` untuk main/preload/renderer, dan `git diff --check` lulus. `npm start` dan `node_modules\\.bin\\electron.cmd .` dicoba; keduanya gagal karena Electron API tidak tersedia (`app` undefined) di Node.js v18. Tidak ada click-through, packaged smoke test, regresi workflow legacy, atau pengukuran performa.
+`npm run check:foundation` menjaga checks lama. `npm run check:hybrid` menguji validasi port, HTTP endpoints, method/origin/host rejection, CSP dan security headers, static MIME, traversal, serta batas arsitektur. `node --check` dan `git diff --check` tetap perlu dijalankan. Tidak ada click-through GUI atau Electron packaged smoke test.
 
-## Usulan modularisasi lanjutan, belum diterapkan
+## Phase 2 SQLite foundation
 
-| Prioritas | Batas modul dan migrasi | Gerbang regresi offline |
-| --- | --- | --- |
-| P0: Bekukan kontrak dan batasi efek samping | Catat perilaku parser dan penyimpanan lama. Tetapkan fixture Excel sintetis tanpa data produksi. Buat port publikasi/pengiriman yang ditolak secara default dalam pengujian, dengan pengganti lokal yang hanya merekam niat. | Jalankan tes dengan jaringan diblokir. Pastikan impor, pratinjau, dan startup uji tidak memanggil transport nyata. |
-| P1: Pisahkan impor listing dan resolusi foto | Ekstrak normalisasi dan pemetaan sebagai fungsi murni. Pisahkan pembacaan workbook serta akses filesystem ke adapter. Pertahankan wrapper lama sampai keluaran fixture identik; perubahan seperti penguatan validasi harus dipisah dari ekstraksi. | Bandingkan hasil lama dan baru untuk urutan sheet, alias, fallback posisi, harga numerik, cache formula, baris kosong, foto relatif dan hilang, serta path di luar direktori yang diizinkan. |
-| P1: Pisahkan state sesi dan proses Electron | Tempatkan model state dan migrasi penyimpanan di modul sesi. Ganti akses Node renderer bertahap dengan preload dan API IPC sempit, validasi payload di proses utama, lalu nonaktifkan integrasi Node dan aktifkan isolasi konteks setelah pemakai dipindah. | Uji data versi lama, JSON rusak, migrasi berulang, kegagalan tulis, payload IPC ditolak, dan pemulihan state sintetis. Jangan salin profil akun nyata. |
-| P2: Pisahkan antrean dan fitur | Pindahkan transisi antrean ke domain tanpa DOM atau jaringan; UI hanya merender status. Pisahkan adapter listing, carousel, WhatsApp, dan laporan. Migrasikan satu alur per tahap; pertahankan fallback lokal selama fase perbandingan. Operasi eksternal hanya lewat jalur resmi yang diotorisasi. | Gunakan jam palsu dan adapter lokal untuk urutan item, pembatalan, kegagalan sebagian, dan laporan akhir. Bandingkan hasil dan jumlah niat, tanpa kirim atau posting. |
+Migration v1 creates core account/session/profile/proxy/assignment/history/settings and encrypted-secret tables. `src/shared/data-repository.cjs` takes injected DatabaseSync-compatible driver; Electron main owns DB path and safeStorage. Localhost API remains metadata-only. `npm run check:phase2` covers repeat migration, CRUD, persistence, plaintext sentinel absence, unavailable driver/encryption, and decryption failure using Node.js 24 `node:sqlite`. This is not proof of Electron 28 compatibility or production persistence. Phase 2 release gate stays open until compatible driver selection and packaged Electron smoke checks succeed.
 
-Strategi rilis: satu ekstraksi kecil per perubahan. Bandingkan jalur lama dan baru hanya pada operasi murni atau pengganti lokal, bukan dengan menjalankan efek samping dua kali. Jika hasil berbeda, hentikan perpindahan dan kembali ke wrapper lama sampai selisih dijelaskan. Tinjau ulang izin, kredensial, dependensi, dan kebijakan platform sebelum mempertimbangkan uji integrasi terpisah.
+## Migrasi berikutnya
+
+Migrasikan workflow satu per satu melalui service main-process dan IPC sempit setelah kontrak, izin, session effects, data migration, dan parity checks ditinjau. UI, TOTP, Phase 3, backup/restore, dan legacy data import tetap di luar TASK 008 Phase 2. Legacy files tetap tersedia sampai tiap alur punya dependency/regression evidence dan removal tervalidasi.

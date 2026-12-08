@@ -1,29 +1,44 @@
-const { app, BrowserWindow, ipcMain, session } = require('electron');
+const { app, BrowserWindow, ipcMain, session, safeStorage } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { APP_INFO } = require('../shared/app-contract.cjs');
+const { createAppServices } = require('../shared/app-services.cjs');
+const { createDataRepository } = require('../shared/data-repository.cjs');
 
 const APP_ORIGIN = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
-const IPC_CHANNELS = Object.freeze({ getAppInfo: 'app:get-info' });
+const IPC_CHANNELS = Object.freeze({ getInfo: 'app:get-info', getVersion: 'app:get-version', getHealth: 'app:get-health' });
+let dataRepository = null;
 
 function isAppDocument(candidate) {
   try {
     const actual = new URL(candidate);
     const expected = new URL(APP_ORIGIN);
-    return actual.protocol === 'file:' && actual.href === expected.href;
+    return actual.protocol === 'file:' && actual.href.toLowerCase() === expected.href.toLowerCase();
   } catch {
     return false;
   }
 }
 
+function authorizeIpcSender(event) {
+  const frame = event.senderFrame;
+  const senderWindow = BrowserWindow.getAllWindows().find((window) => window.webContents.id === event.sender.id);
+  return Boolean(senderWindow && frame && frame === event.sender.mainFrame && isAppDocument(frame.url));
+}
+
 function registerIpcHandlers() {
-  ipcMain.handle(IPC_CHANNELS.getAppInfo, (event) => {
-    if (event.sender !== BrowserWindow.getAllWindows().find((window) => window.webContents === event.sender)?.webContents ||
-        !isAppDocument(event.senderFrame.url) ||
-        event.senderFrame !== event.sender.mainFrame) {
-      throw new Error('Unauthorized IPC sender');
-    }
-    return Object.freeze({ name: app.getName(), version: app.getVersion() });
-  });
+  const services = createAppServices({ name: app.getName(), version: app.getVersion() });
+  const handlers = {
+    [IPC_CHANNELS.getInfo]: services.getInfo,
+    [IPC_CHANNELS.getVersion]: services.getVersion,
+    [IPC_CHANNELS.getHealth]: services.getHealth
+  };
+  for (const [channel, handler] of Object.entries(handlers)) {
+    ipcMain.handle(channel, async (event) => {
+      if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
+      return handler();
+    });
+  }
 }
 
 function applyNavigationPolicy(contents) {
@@ -39,7 +54,7 @@ function createWindow() {
     height: 780,
     minWidth: 720,
     minHeight: 560,
-    title: 'SM Automation',
+    title: APP_INFO.name,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'index.cjs'),
       nodeIntegration: false,
@@ -56,6 +71,20 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  try {
+    const dataDirectory = path.join(app.getPath('userData'), 'data');
+    fs.mkdirSync(dataDirectory, { recursive: true });
+    let DatabaseSync;
+    try { ({ DatabaseSync } = require('node:sqlite')); } catch { DatabaseSync = null; }
+    if (DatabaseSync) {
+      dataRepository = createDataRepository({ DatabaseSync, databasePath: path.join(dataDirectory, 'app.sqlite'), safeStorage });
+    } else {
+      console.error('SQLite persistence unavailable: no validated SQLite driver for this Electron runtime');
+    }
+  } catch (error) {
+    dataRepository = null;
+    console.error(`SQLite persistence unavailable: ${error.message}`);
+  }
   registerIpcHandlers();
   session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
@@ -71,5 +100,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
-  ipcMain.removeHandler(IPC_CHANNELS.getAppInfo);
+  for (const channel of Object.values(IPC_CHANNELS)) ipcMain.removeHandler(channel);
+  if (dataRepository) dataRepository.close();
 });

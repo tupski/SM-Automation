@@ -1,0 +1,107 @@
+const MIGRATIONS = Object.freeze([
+  Object.freeze({
+    version: 1,
+    name: 'phase2-core-local-data',
+    sql: `
+      CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'threads', 'tiktok')),
+        label TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'inactive',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE account_sessions (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        status TEXT NOT NULL DEFAULT 'unknown',
+        partition_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX account_sessions_account_id_idx ON account_sessions(account_id);
+      CREATE TABLE profiles (
+        id TEXT PRIMARY KEY,
+        account_id TEXT UNIQUE REFERENCES accounts(id) ON DELETE CASCADE,
+        display_name TEXT,
+        fields_json TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE proxies (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        protocol TEXT NOT NULL CHECK (protocol IN ('http', 'https', 'socks5')),
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL CHECK (port BETWEEN 1 AND 65535),
+        status TEXT NOT NULL DEFAULT 'unknown',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE proxy_assignments (
+        id TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL UNIQUE REFERENCES accounts(id) ON DELETE CASCADE,
+        proxy_id TEXT REFERENCES proxies(id) ON DELETE SET NULL,
+        policy TEXT NOT NULL CHECK (policy IN ('dedicated', 'sticky')),
+        status TEXT NOT NULL DEFAULT 'active',
+        assigned_at TEXT NOT NULL
+      );
+      CREATE INDEX proxy_assignments_proxy_id_idx ON proxy_assignments(proxy_id);
+      CREATE TABLE proxy_connection_history (
+        id TEXT PRIMARY KEY,
+        proxy_id TEXT NOT NULL REFERENCES proxies(id) ON DELETE CASCADE,
+        account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+        status TEXT NOT NULL,
+        latency_ms INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+        error_code TEXT,
+        checked_at TEXT NOT NULL
+      );
+      CREATE INDEX proxy_history_proxy_time_idx ON proxy_connection_history(proxy_id, checked_at);
+      CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE secret_blobs (
+        id TEXT PRIMARY KEY,
+        owner_type TEXT NOT NULL CHECK (owner_type IN ('account', 'proxy', 'app')),
+        owner_id TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        ciphertext BLOB NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(owner_type, owner_id, purpose)
+      );
+      CREATE INDEX secret_blobs_owner_idx ON secret_blobs(owner_type, owner_id);
+    `
+  })
+]);
+
+function applyMigrations(database) {
+  database.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`);
+  const readApplied = database.prepare('SELECT version FROM schema_migrations ORDER BY version');
+  const insertApplied = database.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)');
+  const appliedVersions = new Set(readApplied.all().map((row) => Number(row.version)));
+  for (const migration of MIGRATIONS) {
+    if (appliedVersions.has(migration.version)) continue;
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      database.exec(migration.sql);
+      insertApplied.run(migration.version, migration.name, new Date().toISOString());
+      database.exec('COMMIT');
+    } catch (error) {
+      try { database.exec('ROLLBACK'); } catch {}
+      throw error;
+    }
+  }
+  const known = new Set(MIGRATIONS.map(({ version }) => version));
+  for (const version of appliedVersions) {
+    if (!known.has(version)) throw new Error(`Database schema version ${version} is newer than this application`);
+  }
+  return Object.freeze({ version: MIGRATIONS.at(-1)?.version ?? 0 });
+}
+
+module.exports = Object.freeze({ MIGRATIONS, applyMigrations });
