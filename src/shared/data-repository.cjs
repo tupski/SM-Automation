@@ -59,6 +59,21 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return database.prepare('SELECT id, platform, label, status, created_at, updated_at FROM accounts WHERE id = ?').get(requireText(id, 'id')) ?? null;
     }
 
+    function updateAccount({ id, platform, label, status = 'inactive' }) {
+      if (!PLATFORMS.has(platform)) throw new TypeError('Unsupported platform');
+      const accountId = requireText(id, 'id');
+      const result = database.prepare('UPDATE accounts SET platform = ?, label = ?, status = ?, updated_at = ? WHERE id = ?')
+        .run(platform, requireText(label, 'label'), requireText(status, 'status'), clock(), accountId);
+      if (Number(result.changes) === 0) throw new Error('Account not found');
+      return getAccount(accountId);
+    }
+
+    function deleteAccount(id) {
+      const accountId = requireText(id, 'id');
+      database.prepare('DELETE FROM secret_blobs WHERE owner_type = ? AND owner_id = ?').run('account', accountId);
+      return Number(database.prepare('DELETE FROM accounts WHERE id = ?').run(accountId).changes) > 0;
+    }
+
     function listAccounts() {
       return database.prepare('SELECT id, platform, label, status, created_at, updated_at FROM accounts ORDER BY created_at, id').all();
     }
@@ -81,6 +96,12 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       const row = database.prepare('SELECT ciphertext FROM secret_blobs WHERE owner_type = ? AND owner_id = ? AND purpose = ?')
         .get(ownerType, requireText(ownerId, 'ownerId'), requireText(purpose, 'purpose', 128));
       return row ? vault.decrypt(row.ciphertext) : null;
+    }
+
+    function deleteSecret({ ownerType, ownerId, purpose }) {
+      if (!SECRET_OWNERS.has(ownerType)) throw new TypeError('Invalid secret owner type');
+      database.prepare('DELETE FROM secret_blobs WHERE owner_type = ? AND owner_id = ? AND purpose = ?')
+        .run(ownerType, requireText(ownerId, 'ownerId'), requireText(purpose, 'purpose', 128));
     }
 
     function createProxy({ id = randomUUID(), label, protocol, host, port, status = 'unknown' }) {
@@ -116,8 +137,8 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
 
     return Object.freeze({
       schemaVersion: schema.version,
-      createAccount, getAccount, listAccounts, createProxy, assignProxy,
-      saveSecret, getSecret, setSetting, getSetting,
+      createAccount, getAccount, updateAccount, deleteAccount, listAccounts, createProxy, assignProxy,
+      saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()
     });
   } catch (error) {

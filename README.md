@@ -1,6 +1,6 @@
 # SM Automation
 
-Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform, mengimpor listing dari Excel, dan membuka tampilan beberapa akun. Ringkasan fitur legacy berasal dari inspeksi kode, bukan uji layanan.
+Aplikasi desktop berbasis Electron untuk mengelola metadata akun pada empat platform yang didukung dan menyiapkan migrasi workflow lokal. Ringkasan fitur legacy berasal dari inspeksi kode, bukan uji layanan.
 
 ## Setup berdasarkan repo
 
@@ -9,16 +9,16 @@ Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform,
 3. Desktop: `npm start` memilih entry point `src/main/index.cjs` dan shell `src/renderer/index.html`. Electron runtime belum tervalidasi pada host ini. Phase 2 mencari `node:sqlite` dan menonaktifkan persistence bila driver tidak ada; Electron 28 belum punya driver tervalidasi, jadi production DB persistence tidak tersedia dan tidak boleh diasumsikan.
 4. Browser lokal: set `PORT` ke integer 1..65535, lalu jalankan `npm run web`. Server bind hanya ke `127.0.0.1`; port terpakai menghasilkan error `EADDRINUSE`, tanpa fallback.
 5. API read-only: `GET /api/health`, `GET /api/app-info`, `GET /api/version`. API memeriksa `Host`, mewajibkan Origin same-origin atau Fetch Metadata `same-origin`, tidak mengaktifkan CORS, dan tidak menyediakan endpoint mutasi.
-6. `npm run check:foundation` mempertahankan pemeriksaan foundation; `npm run check:hybrid` memeriksa arsitektur dan interaksi HTTP lokal; `npm run check:phase2` memeriksa repository memakai `node:sqlite` Node.js 24 sebagai fixture driver saja.
+6. `npm run check:foundation` mempertahankan pemeriksaan foundation; `npm run check:hybrid` memeriksa arsitektur dan interaksi HTTP lokal; `npm run check:phase2` memeriksa repository memakai `node:sqlite` Node.js 24 sebagai fixture driver saja; `npm run check:phase3` menguji CRUD akun dan RFC 6238 TOTP memakai SQLite dan enkripsi fixture.
 7. Simpan workbook operasional dan foto rujukannya secara lokal. Template posting tetap diabaikan Git jika belum aman dibagikan. Gunakan fixture sintetis untuk pengujian.
 
 ## Hybrid desktop dan browser
 
-Entry point Electron ada di `src/main/index.cjs`, preload sempit di `src/preload/index.cjs`, app contract/services di `src/shared/`, dan renderer bersama di `src/renderer/`. Electron memakai `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, menonaktifkan webview, dan memeriksa BrowserWindow, main frame, serta URL dokumen untuk tiap IPC. Preload hanya menyediakan `getInfo`, `getVersion`, `getHealth`.
+Entry point Electron ada di `src/main/index.cjs`, preload sempit di `src/preload/index.cjs`, app contract/services di `src/shared/`, dan renderer bersama di `src/renderer/`. Electron memakai `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, menonaktifkan webview, dan memeriksa BrowserWindow, main frame, serta URL dokumen untuk tiap IPC. Preload menyediakan metadata dan kapabilitas akun serta operasi CRUD/TOTP dengan payload tervalidasi.
 
 Mode browser memakai `src/main/local-server.cjs` dengan Node.js bawaan. Server memerlukan `PORT`, bind eksklusif loopback, exact Host allowlist (`localhost:<port>` dan `127.0.0.1:<port>`), pemeriksaan same-origin Origin untuk API, GET-only routes, MIME allowlist, dan CSP/nosniff/referrer headers. Static assets hanya dari `src/renderer/`; encoded separators dan traversal ditolak. Shutdown menangani SIGINT/SIGTERM.
 
-Shared shell menyediakan Dashboard, Accounts, Proxies, Content manager, Media library, Content calendar, Queue manager, Posting history, Analytics, Plugins, dan Settings. Dashboard membaca metadata aplikasi dan health melalui adapter runtime. Semua destinasi lain punya route nyata dengan status Coming soon. Feature parity saat ini terbatas pada shell dan metadata runtime. Legacy workflows belum dimigrasikan.
+Shared shell menyediakan Dashboard, Accounts, Proxies, Content manager, Media library, Content calendar, Queue manager, Posting history, Analytics, Plugins, dan Settings. Dashboard membaca metadata aplikasi dan health melalui adapter runtime. Accounts mendukung label/platform CRUD dan setup/verifikasi TOTP lokal saat SQLite desktop dan safeStorage tersedia. Browser mode menonaktifkan operasi akun dan tidak mengirim data akun ke localhost API. Destinasi lain punya route nyata dengan status Coming soon. Legacy workflows belum dimigrasikan.
 
 **Batas runtime:** Electron startup, preload di proses Electron sesungguhnya, packaged build, sesi, click-through GUI, legacy regression, dan kinerja belum diverifikasi. Percobaan startup sebelumnya menjalankan Node.js v18 tanpa Electron API (`app` undefined). Browser API automated checks tidak membuktikan runtime Electron.
 
@@ -39,7 +39,7 @@ Workbook listing legacy memakai `kategori`, `judul`, `harga`, `lokasi`, `keteran
 
 Audit awal membaca berkas legacy sebelum Phase 1. File root `main.js`, `main.js.txt`, `index.html`, `renderer.js`, dan `style.css` tidak diubah oleh TASK 007. Workbook operasional dan aset lokal bukan fixture publik. Pemeriksaan statis bukan bukti integrasi layanan.
 
-Tidak ada dependency installation, login, posting, pengiriman laporan, atau aksi eksternal. Phase 2 menyediakan schema v1 dan driver-injected repository untuk accounts, sessions, profiles, proxies, assignments, proxy connection history, app settings, serta encrypted secret blobs. Secrets memakai safeStorage boundary dan writes fail closed bila encryption tidak tersedia. Electron main menentukan lokasi `app.getPath('userData')/data/app.sqlite`, tetapi Electron 28 belum punya SQLite driver tervalidasi pada host ini; production persistence tidak tersedia atau terbukti. Node.js 24 `node:sqlite` checks hanya memvalidasi repository sebagai fixture. DB dan secret API tidak tersedia di renderer, preload, atau localhost metadata API. Dependencies dan lockfile tidak berubah. Tidak ada UI, TOTP, Phase 3, backup/restore, atau migrasi dari legacy storage.
+Tidak ada dependency installation, login, posting, pengiriman laporan, atau aksi eksternal. Phase 2 menyediakan schema v1 dan driver-injected repository untuk accounts, sessions, profiles, proxies, assignments, proxy connection history, app settings, serta encrypted secret blobs. Phase 3 menambah account metadata CRUD untuk empat platform dan main-process RFC 6238 TOTP setup/verification dengan secret terenkripsi melalui safeStorage. Renderer menerima setup secret hanya saat enrollment eksplisit; secret tersimpan dan OTP hasil generasi tidak dikirim renderer. Browser mode account storage dinonaktifkan karena tidak ada OS-backed encryption. Electron 28 belum punya SQLite driver tervalidasi pada host ini; runtime persistence dan safeStorage belum terbukti. Node.js 24 `node:sqlite` checks dan fixture encryption menguji service saja. DB dan secret APIs tidak tersedia di localhost metadata API. Dependencies dan lockfile tidak berubah.
 
 ## Implementasi Phase 1 dan TASK 007
 
@@ -57,6 +57,10 @@ Palet hijau tanah dan aksen bata berasal dari shell yang ada; sidebar memisahkan
 
 Migration v1 creates core account/session/profile/proxy/assignment/history/settings and encrypted-secret tables. `src/shared/data-repository.cjs` takes injected DatabaseSync-compatible driver; Electron main owns DB path and safeStorage. Localhost API remains metadata-only. `npm run check:phase2` covers repeat migration, CRUD, persistence, plaintext sentinel absence, unavailable driver/encryption, and decryption failure using Node.js 24 `node:sqlite`. This is not proof of Electron 28 compatibility or production persistence. Phase 2 release gate stays open until compatible driver selection and packaged Electron smoke checks succeed.
 
+## Accounts and TOTP
+
+Accounts view stores platform and label metadata for Facebook, Instagram, Threads and TikTok. Passwords are not collected or persisted. TOTP setup generates a Base32 secret in the privileged process, returns it to renderer only for explicit enrollment, and stores it encrypted with Electron safeStorage after code verification. TOTP uses RFC 6238, six digits, 30-second period and HMAC-SHA1; no login automation or challenge bypass exists. Account records, generic status, and logs omit secrets and OTPs. Browser mode reports unavailable and disables data operations because OS-backed encryption is absent. Electron database and safeStorage runtime compatibility remain unverified on this host.
+
 ## Migrasi berikutnya
 
-Migrasikan workflow satu per satu melalui service main-process dan IPC sempit setelah kontrak, izin, session effects, data migration, dan parity checks ditinjau. UI, TOTP, Phase 3, backup/restore, dan legacy data import tetap di luar TASK 008 Phase 2. Legacy files tetap tersedia sampai tiap alur punya dependency/regression evidence dan removal tervalidasi.
+Migrasikan workflow satu per satu melalui service main-process dan IPC sempit setelah kontrak, izin, session effects, data migration, dan parity checks ditinjau. Proxy Manager, backup/restore, dan legacy data import remain outside Phase 3. Legacy files tetap tersedia sampai tiap alur punya dependency/regression evidence dan removal tervalidasi.

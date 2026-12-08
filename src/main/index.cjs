@@ -7,7 +7,12 @@ const { createAppServices } = require('../shared/app-services.cjs');
 const { createDataRepository } = require('../shared/data-repository.cjs');
 
 const APP_ORIGIN = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
-const IPC_CHANNELS = Object.freeze({ getInfo: 'app:get-info', getVersion: 'app:get-version', getHealth: 'app:get-health' });
+const IPC_CHANNELS = Object.freeze({
+  getInfo: 'app:get-info', getVersion: 'app:get-version', getHealth: 'app:get-health',
+  getAccountCapabilities: 'accounts:capabilities', listAccounts: 'accounts:list', createAccount: 'accounts:create',
+  updateAccount: 'accounts:update', deleteAccount: 'accounts:delete', beginTotpSetup: 'accounts:totp-begin',
+  confirmTotpSetup: 'accounts:totp-confirm', verifyTotp: 'accounts:totp-verify'
+});
 let dataRepository = null;
 
 function isAppDocument(candidate) {
@@ -27,16 +32,27 @@ function authorizeIpcSender(event) {
 }
 
 function registerIpcHandlers() {
-  const services = createAppServices({ name: app.getName(), version: app.getVersion() });
+  const secureStorageAvailable = Boolean(safeStorage?.isEncryptionAvailable?.());
+  const services = createAppServices({ name: app.getName(), version: app.getVersion(), repository: dataRepository, secureStorageAvailable });
   const handlers = {
     [IPC_CHANNELS.getInfo]: services.getInfo,
     [IPC_CHANNELS.getVersion]: services.getVersion,
-    [IPC_CHANNELS.getHealth]: services.getHealth
+    [IPC_CHANNELS.getHealth]: services.getHealth,
+    [IPC_CHANNELS.getAccountCapabilities]: services.getAccountCapabilities,
+    [IPC_CHANNELS.listAccounts]: services.listAccounts,
+    [IPC_CHANNELS.createAccount]: (input) => services.createAccount(input),
+    [IPC_CHANNELS.updateAccount]: (input) => services.updateAccount(input),
+    [IPC_CHANNELS.deleteAccount]: (input) => services.deleteAccount(input),
+    [IPC_CHANNELS.beginTotpSetup]: (input) => services.beginTotpSetup(input),
+    [IPC_CHANNELS.confirmTotpSetup]: (input) => services.confirmTotpSetup(input),
+    [IPC_CHANNELS.verifyTotp]: (input) => services.verifyTotp(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
-    ipcMain.handle(channel, async (event) => {
+    ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      return handler();
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts].includes(channel);
+      if (readOnly ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
+      return handler(payload);
     });
   }
 }

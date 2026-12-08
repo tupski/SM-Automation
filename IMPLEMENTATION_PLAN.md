@@ -97,9 +97,13 @@ Phases proceed in this order. Each phase needs scope review before code changes;
 
 ### Phase 3: Account Manager and local TOTP
 
-**Depends on:** Phases 1 and 2. **Work:** account/profile services for multiple accounts per supported platform, session status, authorized account selection, local RFC 6238 TOTP generation in main, recovery and user-directed reauthentication. Keep TOTP secret and generated codes in privileged process. Preserve group/session selection behavior only for approved supported workflows.
+**Status:** Account metadata CRUD implemented for Facebook, Instagram, Threads and TikTok. Main process provides local RFC 6238 TOTP setup and verification through narrow, validated Electron IPC. TOTP uses six digits, 30-second periods and HMAC-SHA1. Secrets are encrypted with Electron safeStorage before persistence; OTP generation and verification stay in main. Account responses omit passwords, secrets and OTPs. Accounts UI includes loading, empty and error states, accessible native dialogs, edit, delete confirmation and TOTP enrollment. Browser mode disables account operations because it has no OS-backed encryption. No password storage, login automation or challenge bypass.
 
-**Gate:** access controls and IPC validation checked; secrets and OTP codes never reach renderer/logs; unavailable decryption forces recovery; no automated challenge bypass; account/session behavior explicitly reconciled.
+**Runtime limitation:** Electron 28 SQLite and safeStorage integration remain unverified on this host. Missing SQLite or encryption disables account operations. `npm run check:phase3` validates RFC vectors and service/storage behavior with Node.js `node:sqlite` and fixture encryption; this does not prove packaged Electron behavior.
+
+**Depends on:** Phases 1 and 2. **Work completed:** account metadata CRUD, local TOTP enrollment and verification, encrypted pending/active TOTP secrets, and shared Accounts UI. Profile/session workflows and legacy session selection remain deferred.
+
+**Gate:** synthetic TOTP vectors and boundary checks, platform validation, secret-free account responses, encrypted storage and fail-closed browser/service behavior pass. Electron sender validation remains in place. Packaged Electron validation remains open; no challenge automation is included.
 
 ### Phase 4: Proxy Manager
 

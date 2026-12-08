@@ -8,7 +8,8 @@
     "web": "node src/main/local-server.cjs",
     "check:foundation": "node scripts/check-foundation.cjs",
     "check:hybrid": "node scripts/check-hybrid.cjs",
-    "check:phase2": "node scripts/check-phase2.cjs"
+    "check:phase2": "node scripts/check-phase2.cjs",
+    "check:phase3": "node scripts/check-phase3.cjs"
   },
   "keywords": [],
   "author": "",

@@ -3,17 +3,38 @@ function normalizeFailure(error) {
   return Object.freeze({ ok: false, error: Object.freeze({ code: 'SERVICE_UNAVAILABLE', message: detail }) });
 }
 
+function unavailableAccountsApi() {
+  const disabled = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Account storage requires desktop SQLite and OS-backed encryption.' }) });
+  return Object.freeze({
+    getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Account storage requires desktop SQLite and OS-backed encryption.' } }),
+    list: disabled, create: disabled, update: disabled, delete: disabled,
+    beginTotpSetup: disabled, confirmTotpSetup: disabled, verifyTotp: disabled
+  });
+}
+
 function createDesktopAdapter(api) {
   if (!api || ['getInfo', 'getVersion', 'getHealth'].some((name) => typeof api[name] !== 'function')) {
     throw new Error('Electron preload app API unavailable');
   }
+  const accountApi = api.accounts || {};
+  const accounts = Object.freeze({
+    getCapabilities: typeof accountApi.getCapabilities === 'function' ? () => accountApi.getCapabilities() : unavailableAccountsApi().getCapabilities,
+    list: typeof accountApi.list === 'function' ? () => accountApi.list() : unavailableAccountsApi().list,
+    create: typeof accountApi.create === 'function' ? (input) => accountApi.create(input) : unavailableAccountsApi().create,
+    update: typeof accountApi.update === 'function' ? (input) => accountApi.update(input) : unavailableAccountsApi().update,
+    delete: typeof accountApi.delete === 'function' ? (input) => accountApi.delete(input) : unavailableAccountsApi().delete,
+    beginTotpSetup: typeof accountApi.beginTotpSetup === 'function' ? (input) => accountApi.beginTotpSetup(input) : unavailableAccountsApi().beginTotpSetup,
+    confirmTotpSetup: typeof accountApi.confirmTotpSetup === 'function' ? (input) => accountApi.confirmTotpSetup(input) : unavailableAccountsApi().confirmTotpSetup,
+    verifyTotp: typeof accountApi.verifyTotp === 'function' ? (input) => accountApi.verifyTotp(input) : unavailableAccountsApi().verifyTotp
+  });
   return Object.freeze({
     runtime: 'desktop',
     app: Object.freeze({
       getInfo: () => api.getInfo(),
       getVersion: () => api.getVersion(),
       getHealth: () => api.getHealth()
-    })
+    }),
+    accounts
   });
 }
 
@@ -36,7 +57,8 @@ function createWebAdapter(baseUrl) {
       getInfo: () => read('/api/app-info'),
       getVersion: () => read('/api/version'),
       getHealth: () => read('/api/health')
-    })
+    }),
+    accounts: unavailableAccountsApi()
   });
 }
 
@@ -57,12 +79,21 @@ export function createAppClient(adapter) {
       return normalizeFailure(error);
     }
   }
+  async function accountCall(method, input) {
+    try {
+      const response = await adapter.accounts[method](input);
+      if (response && typeof response.ok === 'boolean') return response;
+      return Object.freeze({ ok: true, data: response });
+    } catch (error) { return normalizeFailure(error); }
+  }
   return Object.freeze({
     runtime: adapter.runtime,
-    app: Object.freeze({
-      getInfo: () => call('getInfo'),
-      getVersion: () => call('getVersion'),
-      getHealth: () => call('getHealth')
+    app: Object.freeze({ getInfo: () => call('getInfo'), getVersion: () => call('getVersion'), getHealth: () => call('getHealth') }),
+    accounts: Object.freeze({
+      getCapabilities: () => accountCall('getCapabilities'), list: () => accountCall('list'), create: (input) => accountCall('create', input),
+      update: (input) => accountCall('update', input), delete: (input) => accountCall('delete', input),
+      beginTotpSetup: (input) => accountCall('beginTotpSetup', input), confirmTotpSetup: (input) => accountCall('confirmTotpSetup', input),
+      verifyTotp: (input) => accountCall('verifyTotp', input)
     })
   });
 }

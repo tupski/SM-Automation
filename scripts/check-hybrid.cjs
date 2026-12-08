@@ -95,7 +95,7 @@ async function main() {
   assert.match(mainSource, /contextIsolation:\s*true/);
   assert.match(mainSource, /sandbox:\s*true/);
   assert.match(mainSource, /Unauthorized IPC sender/);
-  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 3);
+  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 11);
   assert.doesNotMatch(preload, /send\s*\(|removeAllListeners|invoke\([^'"`]/);
   assert.equal((html.match(/<script\b/gi) || []).length, 1);
   const frontendFiles = fs.readdirSync(path.join(__dirname, '..', 'src', 'renderer'));
