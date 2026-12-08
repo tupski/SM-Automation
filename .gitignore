@@ -1,0 +1,29 @@
+# Dependensi dan hasil build
+node_modules/
+dist/
+build/
+out/
+release/
+coverage/
+.cache/
+
+# Log dan konfigurasi lokal/rahasia
+*.log
+logs/
+.env
+.env.*
+!.env.example
+*.local.json
+credentials*.json
+secrets/
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Workbook operasional, termasuk template yang belum dinyatakan aman
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.[xX][lL][tT]
+*.[xX][lL][tT][xXmM]
+~$*
