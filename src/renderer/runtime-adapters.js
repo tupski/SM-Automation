@@ -1,3 +1,8 @@
+function unavailableMediaApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Media library requires desktop SQLite and trusted local storage.' }) });
+  return Object.freeze({ getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose media files or persistent media storage.' } }), list: unavailable, import: unavailable, update: unavailable, delete: unavailable, read: unavailable });
+}
+
 function normalizeFailure(error) {
   const detail = error instanceof Error ? error.message : 'Service unavailable';
   return Object.freeze({ ok: false, error: Object.freeze({ code: 'SERVICE_UNAVAILABLE', message: detail }) });
@@ -49,7 +54,8 @@ function createDesktopAdapter(api) {
     }),
     accounts,
     proxies: createProxyAdapter(api.proxies),
-    content: createContentAdapter(api.content)
+    content: createContentAdapter(api.content),
+    media: createMediaAdapter(api.media)
   });
 }
 
@@ -57,6 +63,12 @@ function createContentAdapter(contentApi) {
   const unavailable = unavailableContentApi();
   const methods = ['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'previewContent', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'];
   return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof contentApi?.[method] === 'function' ? (input) => contentApi[method](input) : unavailable[method]])));
+}
+
+function createMediaAdapter(mediaApi) {
+  const unavailable = unavailableMediaApi();
+  const methods = ['getCapabilities', 'list', 'import', 'update', 'delete', 'read'];
+  return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof mediaApi?.[method] === 'function' ? (input) => mediaApi[method](input) : unavailable[method]])));
 }
 
 function createProxyAdapter(proxyApi) {
@@ -87,7 +99,8 @@ function createWebAdapter(baseUrl) {
     }),
     accounts: unavailableAccountsApi(),
     proxies: unavailableProxiesApi(),
-    content: unavailableContentApi()
+    content: unavailableContentApi(),
+    media: unavailableMediaApi()
   });
 }
 
@@ -125,8 +138,14 @@ export function createAppClient(adapter) {
       verifyTotp: (input) => accountCall('verifyTotp', input)
     }),
     proxies: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'].map((method) => [method, (input) => accountCallProxy(adapter, method, input)]))),
-    content: Object.freeze(Object.fromEntries(['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'].map((method) => [method, (input) => accountCallContent(adapter, method, input)])))
+    content: Object.freeze(Object.fromEntries(['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'].map((method) => [method, (input) => accountCallContent(adapter, method, input)]))),
+    media: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'import', 'update', 'delete', 'read'].map((method) => [method, (input) => accountCallMedia(adapter, method, input)])))
   });
+}
+
+async function accountCallMedia(adapter, method, input) {
+  try { const response = await adapter.media[method](input); if (response && typeof response.ok === 'boolean') return response; return Object.freeze({ ok: true, data: response }); }
+  catch (error) { return normalizeFailure(error); }
 }
 
 async function accountCallContent(adapter, method, input) {

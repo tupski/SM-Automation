@@ -200,7 +200,7 @@ function createAppServices(runtime = {}) {
       try { requireContent(); return normalizeResult(prepareContent(input, repository)); } catch (error) { return normalizeFailure(error); }
     },
     saveContentDraft: async (input) => {
-      try { requireContent(); return normalizeResult(repository.saveDraft(prepareContent(input, repository))); } catch (error) { return normalizeFailure(error); }
+      try { requireContent(); return normalizeResult(repository.saveDraft({ ...prepareContent(input, repository), mediaRefs: input.mediaRefs })); } catch (error) { return normalizeFailure(error); }
     },
     listContentDrafts: async (input) => {
       try { requireContent(); return normalizeResult(repository.listDrafts(input?.listingId)); } catch (error) { return normalizeFailure(error); }
@@ -224,7 +224,7 @@ function prepareContent(input, repository) {
   const source = typeof input.body === 'string' ? input.body : template?.body;
   if (typeof source !== 'string') throw new TypeError('Template body is required');
   const listingWithFormat = { ...listing, price: input.currency ? formatCurrency(listing.price, input.currency, input.locale || 'id-ID') : listing.price };
-  return { listingId: listing.id, templateId: template?.id || null, platform, ...resolveTemplate(source, listingWithFormat, profile.fields || profile, defaults, input.values || {}) };
+  return { listingId: listing.id, templateId: template?.id || null, platform, mediaRefs: listing.mediaRefs, ...resolveTemplate(source, listingWithFormat, profile.fields || profile, defaults, input.values || {}) };
 }
 
 function normalizeServiceFailure(error) { return normalizeFailure(error); }

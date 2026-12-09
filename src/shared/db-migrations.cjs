@@ -122,6 +122,40 @@ const MIGRATIONS = Object.freeze([
       );
       CREATE INDEX content_drafts_listing_idx ON content_drafts(listing_id, updated_at);
     `
+  }),
+  Object.freeze({
+    version: 4,
+    name: 'phase6-media-library',
+    sql: `
+      CREATE TABLE media_assets (
+        id TEXT PRIMARY KEY,
+        original_name TEXT NOT NULL,
+        stored_name TEXT NOT NULL UNIQUE,
+        mime_type TEXT NOT NULL,
+        media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
+        byte_size INTEGER NOT NULL CHECK (byte_size >= 0),
+        checksum_sha256 TEXT NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        duration_seconds REAL,
+        category TEXT NOT NULL DEFAULT '',
+        folder TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX media_assets_category_idx ON media_assets(category COLLATE NOCASE);
+      CREATE INDEX media_assets_folder_idx ON media_assets(folder COLLATE NOCASE);
+    `
+  }),
+  Object.freeze({
+    version: 5,
+    name: 'phase6-draft-media-snapshots',
+    sql: `
+      ALTER TABLE content_drafts ADD COLUMN media_refs_json TEXT NOT NULL DEFAULT '[]';
+      UPDATE content_drafts SET media_refs_json = (
+        SELECT media_refs_json FROM listings WHERE listings.id = content_drafts.listing_id
+      );
+    `
   })
 ]);
 

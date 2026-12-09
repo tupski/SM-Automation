@@ -215,13 +215,13 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
 
     const listingColumns = 'id, category, title, price, location, description, media_refs_json, fields_json, created_at, updated_at';
     const templateColumns = 'id, name, platform, category, body, created_at, updated_at';
-    const draftColumns = 'id, listing_id, template_id, platform, body, missing_variables_json, created_at, updated_at';
+    const draftColumns = 'id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, created_at, updated_at';
 
     function decodeListing(row) {
       return row ? { ...row, mediaRefs: JSON.parse(row.media_refs_json), fields: JSON.parse(row.fields_json) } : null;
     }
     function decodeDraft(row) {
-      return row ? { ...row, missingVariables: JSON.parse(row.missing_variables_json) } : null;
+      return row ? { ...row, missingVariables: JSON.parse(row.missing_variables_json), mediaRefs: JSON.parse(row.media_refs_json) } : null;
     }
     function normalizeListing(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Listing details are required');
@@ -230,6 +230,9 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       const fields = input.fields === undefined ? {} : input.fields;
       if (!Array.isArray(mediaRefs) || mediaRefs.length > 100 || mediaRefs.some((value) => typeof value !== 'string' || value.length > 2048)) throw new TypeError('Media references must be an array of at most 100 strings');
       if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new TypeError('Listing fields must be an object');
+      for (const reference of mediaRefs) {
+        if (/^media:[0-9a-f-]{36}$/.test(reference) && !getMediaAsset(reference.slice(6))) throw new Error('Selected media asset no longer exists');
+      }
       return {
         id: input.id === undefined ? randomUUID() : requireText(input.id, 'id'),
         category: typeof input.category === 'string' ? input.category.trim().slice(0, 128) : '', title,
@@ -304,13 +307,21 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       if (!input || !PLATFORMS.has(input.platform)) throw new TypeError('Unsupported platform');
       const id = input.id === undefined ? randomUUID() : requireText(input.id, 'id');
       const listingId = requireText(input.listingId, 'listingId');
-      if (!getListing(listingId)) throw new Error('Listing not found');
+      const listing = getListing(listingId);
+      if (!listing) throw new Error('Listing not found');
+      const refs = input.mediaRefs === undefined ? listing.mediaRefs : input.mediaRefs;
+      if (!Array.isArray(refs) || refs.length > 100 || refs.some((ref) => typeof ref !== 'string' || ref.length > 2048)) throw new TypeError('Media references must be an array of at most 100 strings');
+      for (const ref of refs) {
+        if (listing.mediaRefs.includes(ref)) continue;
+        if (!/^media:[0-9a-f-]{36}$/.test(ref) || !getMediaAsset(ref.slice(6))) throw new Error('Selected media asset no longer exists');
+      }
+      const mediaRefs = JSON.stringify(refs);
       const body = requireText(input.body, 'body', 10000);
       const missing = Array.isArray(input.missingVariables) ? input.missingVariables.slice(0, 100) : [];
       const existing = database.prepare(`SELECT id FROM content_drafts WHERE id=?`).get(id);
       const now = clock();
-      if (existing) database.prepare('UPDATE content_drafts SET listing_id=?, template_id=?, platform=?, body=?, missing_variables_json=?, updated_at=? WHERE id=?').run(listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), now, id);
-      else database.prepare('INSERT INTO content_drafts(id, listing_id, template_id, platform, body, missing_variables_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), now, now);
+      if (existing) database.prepare('UPDATE content_drafts SET listing_id=?, template_id=?, platform=?, body=?, missing_variables_json=?, media_refs_json=?, updated_at=? WHERE id=?').run(listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, now, id);
+      else database.prepare('INSERT INTO content_drafts(id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, now, now);
       return decodeDraft(database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE id=?`).get(id));
     }
     function listDrafts(listingId) {
@@ -331,12 +342,58 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return row ? JSON.parse(row.value_json) : null;
     }
 
+    const mediaColumns = 'id, original_name, stored_name, mime_type, media_type, byte_size, checksum_sha256, width, height, duration_seconds, category, folder, created_at, updated_at';
+    function getMediaAsset(id) { return database.prepare(`SELECT ${mediaColumns} FROM media_assets WHERE id=?`).get(requireText(id, 'id')) ?? null; }
+    function createMediaAsset(input) {
+      const id = requireText(input.id, 'id');
+      const values = [requireText(input.originalName, 'originalName', 512), requireText(input.storedName, 'storedName', 128), requireText(input.mimeType, 'mimeType', 128), input.mediaType, input.byteSize, requireText(input.checksumSha256, 'checksumSha256', 64), input.width ?? null, input.height ?? null, input.durationSeconds ?? null, String(input.category || '').slice(0, 128), String(input.folder || '').slice(0, 256)];
+      if (!['image', 'video'].includes(input.mediaType) || !Number.isSafeInteger(input.byteSize) || input.byteSize < 1 || values[5].length !== 64) throw new TypeError('Invalid media metadata');
+      const now = clock();
+      database.prepare('INSERT INTO media_assets(id, original_name, stored_name, mime_type, media_type, byte_size, checksum_sha256, width, height, duration_seconds, category, folder, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, ...values, now, now);
+      return getMediaAsset(id);
+    }
+    function listMediaAssets({ query = '', category = '', folder = '', mediaType = '', sort = 'newest' } = {}) {
+      if (![query, category, folder, mediaType, sort].every((value) => typeof value === 'string' && value.length <= 256)) throw new TypeError('Invalid media filter');
+      if (mediaType && !['image', 'video'].includes(mediaType)) throw new TypeError('Invalid media type filter');
+      const ordering = ({ newest: 'created_at DESC, id', oldest: 'created_at, id', name: 'original_name COLLATE NOCASE, id', largest: 'byte_size DESC, id' })[sort];
+      if (!ordering) throw new TypeError('Invalid media sort');
+      const needle = `%${query.trim().replace(/[\\%_]/g, '\\$&')}%`;
+      return database.prepare(`SELECT ${mediaColumns} FROM media_assets WHERE (?='' OR original_name LIKE ? ESCAPE '\\' COLLATE NOCASE OR category LIKE ? ESCAPE '\\' COLLATE NOCASE OR folder LIKE ? ESCAPE '\\' COLLATE NOCASE) AND (?='' OR category=? COLLATE NOCASE) AND (?='' OR folder=? COLLATE NOCASE) AND (?='' OR media_type=?) ORDER BY ${ordering} LIMIT 1000`).all(query.trim(), needle, needle, needle, category, category, folder, folder, mediaType, mediaType);
+    }
+    function updateMediaAsset({ id, originalName, category, folder }) {
+      const assetId = requireText(id, 'id');
+      const name = requireText(originalName, 'name', 512);
+      const changed = database.prepare('UPDATE media_assets SET original_name=?, category=?, folder=?, updated_at=? WHERE id=?').run(name, String(category || '').slice(0, 128), String(folder || '').slice(0, 256), clock(), assetId);
+      if (!Number(changed.changes)) throw new Error('Media asset not found');
+      return getMediaAsset(assetId);
+    }
+    function deleteMediaAssets(ids) {
+      const deletedStoredNames = [];
+      const inUse = [];
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        for (const id of ids) {
+          const asset = getMediaAsset(requireText(id, 'id'));
+          if (!asset) continue;
+          const marker = `media:${asset.id}`;
+          const used = database.prepare(`SELECT 1 FROM (
+            SELECT media_refs_json FROM listings UNION ALL SELECT media_refs_json FROM content_drafts
+          ) AS refs, json_each(refs.media_refs_json) AS ref WHERE ref.value = ? LIMIT 1`).get(marker);
+          if (used) { inUse.push(asset.id); continue; }
+          if (Number(database.prepare('DELETE FROM media_assets WHERE id=?').run(asset.id).changes)) deletedStoredNames.push(asset.stored_name);
+        }
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return { deletedStoredNames, inUse };
+    }
+
     return Object.freeze({
       schemaVersion: schema.version,
       createAccount, getAccount, updateAccount, deleteAccount, listAccounts, getProfile,
       createProxy, getProxy, listProxies, updateProxy, deleteProxy, setProxyCredential, getProxyCredential,
       assignProxy, getAccountProxyAssignment, listProxyAssignments, updateProxyStatus, recordProxyCheck, listProxyHistory,
       createListing, getListing, updateListing, deleteListing, listListings, bulkUpdateListings, findDuplicateListing,
+      createMediaAsset, getMediaAsset, listMediaAssets, updateMediaAsset, deleteMediaAssets,
       getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts,
       saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()

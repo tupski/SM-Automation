@@ -1,4 +1,5 @@
 import { createRuntimeAdapter, createAppClient } from './runtime-adapters.js';
+import { renderMediaLibrary } from './media-library.js';
 
 const content = document.getElementById('page-content');
 const runtimeLabel = document.getElementById('runtime-label');
@@ -6,7 +7,7 @@ const breadcrumb = document.getElementById('breadcrumb');
 const navLinks = [...document.querySelectorAll('[data-page]')];
 const pages = Object.freeze({
   dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: true },
-  'content-manager': { title: 'Content manager', ready: true }, 'media-library': { title: 'Media library', ready: false },
+  'content-manager': { title: 'Content manager', ready: true }, 'media-library': { title: 'Media library', ready: true },
   calendar: { title: 'Content calendar', ready: false }, 'queue-manager': { title: 'Queue manager', ready: false },
   'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: false }
 });
@@ -26,6 +27,7 @@ function renderPage() {
   if (key === 'accounts') renderAccounts();
   else if (key === 'proxies') renderProxies();
   else if (key === 'content-manager') renderContentManager();
+  else if (key === 'media-library') void renderMediaLibrary({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
   else content.innerHTML = page.ready ? `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL WORKSPACE</p><h1 id="page-title">A clear starting point.</h1><p class="intro-copy">Shared desktop and browser shell is ready. Account metadata and local TOTP are available in desktop runtime when storage capabilities are present.</p></section>
     <section class="release-panel" aria-labelledby="release-title"><div class="release-heading"><div><p class="section-kicker">CURRENT FOUNDATION</p><h2 id="release-title">Hybrid application shell</h2></div><span id="runtime-state" class="release-state"><span class="status-dot" aria-hidden="true"></span>Checking runtime</span></div>
@@ -318,13 +320,13 @@ async function renderProxies() {
 async function renderContentManager() {
   content.innerHTML = `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">CONTENT WORKSPACE</p><h1 id="page-title">Listings and drafts</h1><p class="intro-copy">Maintain listing details, match platform templates, inspect resolved text, then save draft variants for review.</p></section>
-    <section class="release-panel content-panel" aria-labelledby="listings-title"><div class="release-heading"><div><p class="section-kicker">LISTING REGISTER</p><h2 id="listings-title">Listings</h2></div><button class="primary-button" id="add-listing" type="button">Add listing</button></div>
+    <section class="release-panel content-panel" aria-labelledby="listings-title"><div class="release-heading"><div><p class="section-kicker">LISTING REGISTER</p><h2 id="listings-title">Listings</h2></div><div class="account-actions"><a class="secondary-button media-link-button" href="#media-library">Open media library</a><button class="primary-button" id="add-listing" type="button">Add listing</button></div></div>
       <p id="content-capability" class="account-note" role="status">Checking local content storage…</p><p id="content-feedback" class="account-feedback" role="status" aria-live="polite"></p>
       <form id="listing-filters" class="content-filters"><label for="listing-search">Search</label><input id="listing-search" type="search" placeholder="Title, description, location"><label for="listing-category-filter">Category</label><select id="listing-category-filter"><option value="">All categories</option></select><button class="secondary-button" type="submit">Apply filters</button></form>
       <div id="listing-list" class="account-list"><p class="loading-state" role="status">Loading listings…</p></div></section>
     <section class="release-panel content-panel" aria-labelledby="templates-title"><div class="release-heading"><div><p class="section-kicker">REUSABLE COPY</p><h2 id="templates-title">Templates</h2></div><button class="secondary-button" id="add-template" type="button">Add template</button></div><div id="template-list" class="account-list"><p class="loading-state" role="status">Loading templates…</p></div></section>
     <section class="release-panel content-panel" aria-labelledby="drafts-title"><div class="release-heading"><div><p class="section-kicker">PREPARED VARIANTS</p><h2 id="drafts-title">Drafts</h2></div></div><div id="draft-list" class="account-list"><p class="loading-state" role="status">Loading drafts…</p></div></section>
-    <dialog id="listing-dialog" class="account-dialog content-dialog" aria-labelledby="listing-dialog-title"><form id="listing-form" novalidate><div class="dialog-heading"><div><p class="section-kicker">LISTING DETAILS</p><h2 id="listing-dialog-title">Add listing</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close listing form">Close</button></div><input id="listing-id" type="hidden"><div class="content-form-grid"><div><label for="listing-title">Title</label><input id="listing-title" required maxlength="500"></div><div><label for="listing-category">Category</label><input id="listing-category" maxlength="128"></div><div><label for="listing-price">Price</label><input id="listing-price" maxlength="64"></div><div><label for="listing-location">Location</label><input id="listing-location" maxlength="256"></div><div class="wide-field"><label for="listing-description">Description</label><textarea id="listing-description" rows="5" maxlength="10000"></textarea></div><div class="wide-field"><label for="listing-media">Media references (one per line)</label><textarea id="listing-media" rows="2" placeholder="Existing path or media ID"></textarea><small>References only. This feature does not copy or store media files.</small></div></div><p id="listing-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Cancel</button><button class="primary-button" type="submit">Save listing</button></div></form></dialog>
+    <dialog id="listing-dialog" class="account-dialog content-dialog" aria-labelledby="listing-dialog-title"><form id="listing-form" novalidate><div class="dialog-heading"><div><p class="section-kicker">LISTING DETAILS</p><h2 id="listing-dialog-title">Add listing</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close listing form">Close</button></div><input id="listing-id" type="hidden"><div class="content-form-grid"><div><label for="listing-title">Title</label><input id="listing-title" required maxlength="500"></div><div><label for="listing-category">Category</label><input id="listing-category" maxlength="128"></div><div><label for="listing-price">Price</label><input id="listing-price" maxlength="64"></div><div><label for="listing-location">Location</label><input id="listing-location" maxlength="256"></div><div class="wide-field"><label for="listing-description">Description</label><textarea id="listing-description" rows="5" maxlength="10000"></textarea></div><div class="wide-field"><label for="listing-media">Media asset IDs (one per line)</label><textarea id="listing-media" rows="2" placeholder="Use Select media from library"></textarea><button class="secondary-button" id="select-listing-media" type="button">Select media from library</button><small>Selected local assets remain protected from deletion while listing references them.</small></div></div><p id="listing-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Cancel</button><button class="primary-button" type="submit">Save listing</button></div></form></dialog>
     <dialog id="template-dialog" class="account-dialog content-dialog" aria-labelledby="template-dialog-title"><form id="template-form" novalidate><div class="dialog-heading"><div><p class="section-kicker">TEMPLATE DETAILS</p><h2 id="template-dialog-title">Add template</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close template form">Close</button></div><input id="template-id" type="hidden"><label for="template-name">Template name</label><input id="template-name" required maxlength="128"><label for="template-platform">Platform</label><select id="template-platform"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option><option value="tiktok">TikTok</option></select><label for="template-category">Category</label><input id="template-category" maxlength="128"><label for="template-body">Template text</label><textarea id="template-body" rows="8" required maxlength="10000"></textarea><p class="proxy-secret-note">Variables: {kategori}, {judul}, {harga}, {lokasi}, {telepon}, {nomor_telepon}, {nomor_wa}, {nama_agent}, {nama_agency}. Unknown or missing values remain visible in preview.</p><p id="template-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Cancel</button><button class="primary-button" type="submit">Save template</button></div></form></dialog>
     <dialog id="preview-dialog" class="account-dialog content-dialog" aria-labelledby="preview-title"><form id="preview-form"><div class="dialog-heading"><div><p class="section-kicker">PLATFORM PREVIEW</p><h2 id="preview-title">Prepare content</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close preview">Close</button></div><input id="preview-listing-id" type="hidden"><label for="preview-platform">Platform</label><select id="preview-platform"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option><option value="tiktok">TikTok</option></select><label for="preview-template">Category template</label><select id="preview-template"></select><label for="preview-currency">Price currency</label><select id="preview-currency"><option value="IDR">IDR</option><option value="USD">USD</option><option value="SGD">SGD</option></select><div id="platform-preview" class="platform-preview" aria-live="polite"></div><p id="preview-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Close</button><button class="primary-button" type="submit">Save draft</button></div></form></dialog>`;
   document.getElementById('main-content').focus({ preventScroll: true });
@@ -353,7 +355,52 @@ async function renderContentManager() {
     draftList.innerHTML = `<p class="error-state" role="alert">${message}</p>`;
     return;
   }
+  const draftMedia = document.createElement('textarea');
+  draftMedia.id = 'draft-media';
+  draftMedia.rows = 2;
+  const draftMediaLabel = document.createElement('label');
+  draftMediaLabel.htmlFor = draftMedia.id;
+  draftMediaLabel.textContent = 'Draft media references (one per line)';
+  const draftMediaButton = document.createElement('button');
+  draftMediaButton.type = 'button';
+  draftMediaButton.className = 'secondary-button';
+  draftMediaButton.textContent = 'Select media for this draft';
+  previewDialog.querySelector('#platform-preview').before(draftMediaLabel, draftMedia, draftMediaButton);
+  bindMediaPicker(previewDialog, draftMedia, draftMediaButton, '#preview-form-message');
   document.getElementById('add-listing').addEventListener('click', () => openListing());
+  const mediaField = listingDialog.querySelector('#listing-media');
+  bindMediaPicker(listingDialog, mediaField, listingDialog.querySelector('#select-listing-media'), '#listing-form-message');
+  function bindMediaPicker(dialog, field, button, messageSelector) {
+    const picker = document.createElement('select');
+    picker.multiple = true;
+    picker.hidden = true;
+    picker.setAttribute('aria-label', button.textContent);
+    button.after(picker);
+    button.addEventListener('click', async () => {
+      const message = dialog.querySelector(messageSelector);
+      message.textContent = 'Loading library assets…';
+      const result = await client.media.list({});
+      if (!dialog.open) return;
+      if (!result.ok || !result.data.length) {
+        message.textContent = result.ok ? 'Add files in Media library first.' : result.error.message;
+        return;
+      }
+      message.textContent = '';
+      const current = new Set(readMediaRefs(field));
+      picker.replaceChildren(...result.data.map((asset) => new Option(asset.original_name, `media:${asset.id}`, false, current.has(`media:${asset.id}`))));
+      picker.hidden = false;
+      picker.focus();
+    });
+    picker.addEventListener('change', () => {
+      const known = new Set([...picker.options].map((option) => option.value));
+      const retained = readMediaRefs(field).filter((value) => !known.has(value));
+      field.value = [...retained, ...[...picker.selectedOptions].map((option) => option.value)].join('\n');
+    });
+    dialog.addEventListener('close', () => { picker.hidden = true; });
+  }
+  function readMediaRefs(field) {
+    return field.value.split(/[;\n]/).map((value) => value.trim()).filter(Boolean);
+  }
   document.getElementById('add-template').addEventListener('click', () => openTemplate());
   document.getElementById('listing-filters').addEventListener('submit', (event) => { event.preventDefault(); void refreshListings(); });
   document.getElementById('listing-form').addEventListener('submit', saveListing);
@@ -385,12 +432,12 @@ async function renderContentManager() {
     const form = document.getElementById('listing-form'); form.reset();
     document.getElementById('listing-id').value = row?.id || '';
     document.getElementById('listing-dialog-title').textContent = row ? 'Edit listing' : 'Add listing';
-    for (const [field, value] of [['title', row?.title], ['category', row?.category], ['price', row?.price], ['location', row?.location], ['description', row?.description], ['media', row?.mediaRefs?.join('\\n')]]) document.getElementById(`listing-${field}`).value = value || '';
+    for (const [field, value] of [['title', row?.title], ['category', row?.category], ['price', row?.price], ['location', row?.location], ['description', row?.description], ['media', row?.mediaRefs?.join('\n')]]) document.getElementById(`listing-${field}`).value = value || '';
     document.getElementById('listing-form-message').textContent = ''; listingDialog.showModal(); document.getElementById('listing-title').focus();
   }
   async function saveListing(event) {
     event.preventDefault(); const id = document.getElementById('listing-id').value;
-    const input = { title: document.getElementById('listing-title').value, category: document.getElementById('listing-category').value, price: document.getElementById('listing-price').value, location: document.getElementById('listing-location').value, description: document.getElementById('listing-description').value, mediaRefs: document.getElementById('listing-media').value.split(/[;\\n]/).map((value) => value.trim()).filter(Boolean) };
+    const input = { title: document.getElementById('listing-title').value, category: document.getElementById('listing-category').value, price: document.getElementById('listing-price').value, location: document.getElementById('listing-location').value, description: document.getElementById('listing-description').value, mediaRefs: mediaField.value.split(/[;\n]/).map((value) => value.trim()).filter(Boolean) };
     if (!event.currentTarget.reportValidity()) return;
     const duplicate = await client.content.findDuplicateListing({ title: input.title, category: input.category });
     if (!id && duplicate.ok && duplicate.data && !window.confirm(`Similar listing exists: “${duplicate.data.title}”. Save another listing?`)) return;
@@ -455,6 +502,7 @@ async function renderContentManager() {
   }
   function openPreview(id) {
     document.getElementById('preview-form').reset(); document.getElementById('preview-listing-id').value = id; document.getElementById('preview-currency').value = 'IDR';
+    draftMedia.value = (listings.find((row) => row.id === id)?.mediaRefs || []).join('\n');
     document.getElementById('preview-form-message').textContent = ''; previewDialog.showModal(); void refreshPreviewTemplates();
   }
   async function updatePreview() {
@@ -472,7 +520,7 @@ async function renderContentManager() {
   async function saveDraft(event) {
     event.preventDefault(); const preview = document.getElementById('platform-preview');
     if (!preview.dataset.body) { document.getElementById('preview-form-message').textContent = 'Select a matching template before saving draft.'; return; }
-    const result = await client.content.saveDraft({ listingId: document.getElementById('preview-listing-id').value, platform: preview.dataset.platform, templateId: preview.dataset.template, currency: document.getElementById('preview-currency').value });
+    const result = await client.content.saveDraft({ listingId: document.getElementById('preview-listing-id').value, platform: preview.dataset.platform, templateId: preview.dataset.template, currency: document.getElementById('preview-currency').value, mediaRefs: readMediaRefs(draftMedia) });
     if (!result.ok) { document.getElementById('preview-form-message').textContent = result.error.message; return; }
     previewDialog.close(); setFeedback(feedback, `Draft saved for ${result.data.platform}. No publishing action was performed.`); await refreshDrafts();
   }

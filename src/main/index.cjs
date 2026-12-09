@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, session, safeStorage, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -19,14 +19,17 @@ const IPC_CHANNELS = Object.freeze({
   getContentCapabilities: 'content:capabilities', listListings: 'listings:list', createListing: 'listings:create',
   updateListing: 'listings:update', deleteListing: 'listings:delete', bulkUpdateListings: 'listings:bulk-update',
   findDuplicateListing: 'listings:duplicate', listTemplates: 'templates:list', saveTemplate: 'templates:save',
-  deleteTemplate: 'templates:delete', previewContent: 'content:preview', saveContentDraft: 'content:draft-save', listContentDrafts: 'content:drafts-list'
+  deleteTemplate: 'templates:delete', previewContent: 'content:preview', saveContentDraft: 'content:draft-save', listContentDrafts: 'content:drafts-list',
+  getMediaCapabilities: 'media:capabilities', listMedia: 'media:list', importMedia: 'media:import', updateMedia: 'media:update', deleteMedia: 'media:delete', readMedia: 'media:read'
 });
 let dataRepository = null;
+let mediaStorage = null;
 
 function isAppDocument(candidate) {
   try {
     const actual = new URL(candidate);
     const expected = new URL(APP_ORIGIN);
+    actual.hash = '';
     return actual.protocol === 'file:' && actual.href.toLowerCase() === expected.href.toLowerCase();
   } catch {
     return false;
@@ -44,6 +47,8 @@ function registerIpcHandlers() {
   const services = createAppServices({ name: app.getName(), version: app.getVersion(), repository: dataRepository, secureStorageAvailable });
   const { createProxyServices } = require('../shared/proxy-services.cjs');
   const proxies = createProxyServices({ repository: dataRepository, secureStorageAvailable });
+  const { createMediaServices, MAX_MEDIA_BYTES } = require('../shared/media-services.cjs');
+  const media = createMediaServices({ repository: dataRepository, storage: mediaStorage, available: Boolean(dataRepository && mediaStorage) });
   const handlers = {
     [IPC_CHANNELS.getInfo]: services.getInfo,
     [IPC_CHANNELS.getVersion]: services.getVersion,
@@ -78,13 +83,36 @@ function registerIpcHandlers() {
     [IPC_CHANNELS.deleteTemplate]: (input) => services.deleteTemplate(input),
     [IPC_CHANNELS.previewContent]: (input) => services.previewContent(input),
     [IPC_CHANNELS.saveContentDraft]: (input) => services.saveContentDraft(input),
-    [IPC_CHANNELS.listContentDrafts]: (input) => services.listContentDrafts(input)
+    [IPC_CHANNELS.listContentDrafts]: (input) => services.listContentDrafts(input),
+    [IPC_CHANNELS.getMediaCapabilities]: media.getCapabilities,
+    [IPC_CHANNELS.listMedia]: (input) => media.list(input),
+    [IPC_CHANNELS.importMedia]: async (input) => {
+      let files = Array.isArray(input?.files) ? input.files : null;
+      if (!files) {
+        const picked = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'Images and videos', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'mp4', 'webm', 'mov'] }] });
+        if (picked.canceled || !picked.filePaths.length) return { ok: true, data: [] };
+        let total = 0;
+        if (picked.filePaths.length > 100) throw new Error('Choose at most 100 files');
+        files = picked.filePaths.map((filePath) => {
+          const stat = fs.statSync(filePath);
+          if (!stat.isFile() || stat.size < 1 || stat.size > MAX_MEDIA_BYTES) throw new Error('Each media file must be between 1 byte and 50 MB');
+          total += stat.size;
+          if (total > MAX_MEDIA_BYTES) throw new Error('Media batch exceeds 50 MiB');
+          return { name: path.basename(filePath), bytes: fs.readFileSync(filePath) };
+        });
+      }
+      return media.importFiles({ files, category: input?.category || '', folder: input?.folder || '' });
+    },
+    [IPC_CHANNELS.updateMedia]: (input) => media.update(input),
+    [IPC_CHANNELS.deleteMedia]: (input) => media.delete(input),
+    [IPC_CHANNELS.readMedia]: (input) => media.read(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent].includes(channel);
-      if (readOnly ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia].includes(channel);
+      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent].includes(channel);
+      if (noPayload ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });
   }
@@ -127,6 +155,7 @@ app.whenReady().then(() => {
     try { ({ DatabaseSync } = require('node:sqlite')); } catch { DatabaseSync = null; }
     if (DatabaseSync) {
       dataRepository = createDataRepository({ DatabaseSync, databasePath: path.join(dataDirectory, 'app.sqlite'), safeStorage });
+      mediaStorage = require('./media-storage.cjs').createMediaStorage(path.join(app.getPath('userData'), 'media'));
     } else {
       console.error('SQLite persistence unavailable: no validated SQLite driver for this Electron runtime');
     }

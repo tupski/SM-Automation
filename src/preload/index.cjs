@@ -40,6 +40,14 @@ const appApi = Object.freeze({
     listAssignments: () => ipcRenderer.invoke('proxies:assignments-list'),
     history: (input) => ipcRenderer.invoke('proxies:history', input),
     test: (input) => ipcRenderer.invoke('proxies:test', input)
+  }),
+  media: Object.freeze({
+    getCapabilities: () => ipcRenderer.invoke('media:capabilities'),
+    list: (filters) => ipcRenderer.invoke('media:list', filters),
+    import: (metadata) => ipcRenderer.invoke('media:import', metadata),
+    update: (input) => ipcRenderer.invoke('media:update', input),
+    delete: (input) => ipcRenderer.invoke('media:delete', input),
+    read: (input) => ipcRenderer.invoke('media:read', input)
   })
 });
 

@@ -9,7 +9,7 @@ Aplikasi desktop berbasis Electron untuk mengelola metadata akun pada empat plat
 3. Desktop: `npm start` memilih entry point `src/main/index.cjs` dan shell `src/renderer/index.html`. Electron runtime belum tervalidasi pada host ini. Phase 2 mencari `node:sqlite` dan menonaktifkan persistence bila driver tidak ada; Electron 28 belum punya driver tervalidasi, jadi production DB persistence tidak tersedia dan tidak boleh diasumsikan.
 4. Browser lokal: set `PORT` ke integer 1..65535, lalu jalankan `npm run web`. Server bind hanya ke `127.0.0.1`; port terpakai menghasilkan error `EADDRINUSE`, tanpa fallback.
 5. API read-only: `GET /api/health`, `GET /api/app-info`, `GET /api/version`. API memeriksa `Host`, mewajibkan Origin same-origin atau Fetch Metadata `same-origin`, tidak mengaktifkan CORS, dan tidak menyediakan endpoint mutasi.
-6. `npm run check:foundation` mempertahankan pemeriksaan foundation; `npm run check:hybrid` memeriksa arsitektur dan interaksi HTTP lokal; `npm run check:phase2` memeriksa repository memakai `node:sqlite` Node.js 24 sebagai fixture driver saja; `npm run check:phase3` menguji CRUD akun dan RFC 6238 TOTP memakai SQLite dan enkripsi fixture.
+6. Pemeriksaan tersedia lewat `npm run check:foundation`, `npm run check:hybrid`, dan `npm run check:phase2` hingga `npm run check:phase6`. Phase 2–6 memakai `node:sqlite` Node.js 24 sebagai fixture driver; hasil check harus dilaporkan dari eksekusi aktual, bukan diasumsikan dari implementasi.
 7. Simpan workbook operasional dan foto rujukannya secara lokal. Template posting tetap diabaikan Git jika belum aman dibagikan. Gunakan fixture sintetis untuk pengujian.
 
 ## Hybrid desktop dan browser
@@ -67,4 +67,6 @@ Migration v3 menambah tabel listings, content_templates, dan content_drafts. Rep
 
 Browser adapter menyatakan kapabilitas persistence tidak tersedia. Localhost server tetap metadata-only; desktop preload dan IPC memvalidasi pengirim dan payload objek. Excel dan dependency XLSX tidak dipakai oleh Phase 5 ini. Alur proxy dan runtime adapter yang telah ada tetap dipertahankan.
 
-`npm run check:phase5` menguji migrasi dan perilaku Phase 5 menggunakan Node `node:sqlite` dan safeStorage fixture. Phase 2–4 checks tetap dijalankan sebagai regresi. Electron 28 packaged runtime, GUI click-through penuh, dan kompatibilitas SQLite production masih belum terverifikasi. Implementasi berhenti pada Phase 5; Phase 6 belum dimulai.
+`npm run check:phase5` menguji migrasi dan perilaku Phase 5 menggunakan Node `node:sqlite` dan safeStorage fixture. `npm run check:phase6` menguji migration v5, trusted media storage, signature validation, checksum, filter, metadata, preview, reference protection, missing-file reporting, dan persistence setelah reopen; final run passed.
+
+Enam check scripts yang sudah ada sebelum Phase 6 berada di luar cakupan perubahan docs ini; beberapa memiliki modifikasi tercatat di worktree saat ini. Snapshot sebelum task tidak tersedia, jadi kesamaan persis dengan versi awal tidak dapat dikonfirmasi. Electron 28 packaged runtime, GUI click-through penuh, dan kompatibilitas SQLite production masih belum terverifikasi.
