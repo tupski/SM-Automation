@@ -5,7 +5,7 @@ const runtimeLabel = document.getElementById('runtime-label');
 const breadcrumb = document.getElementById('breadcrumb');
 const navLinks = [...document.querySelectorAll('[data-page]')];
 const pages = Object.freeze({
-  dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: false },
+  dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: true },
   'content-manager': { title: 'Content manager', ready: false }, 'media-library': { title: 'Media library', ready: false },
   calendar: { title: 'Content calendar', ready: false }, 'queue-manager': { title: 'Queue manager', ready: false },
   'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: false }
@@ -24,6 +24,7 @@ function renderPage() {
     else link.removeAttribute('aria-current');
   });
   if (key === 'accounts') renderAccounts();
+  else if (key === 'proxies') renderProxies();
   else content.innerHTML = page.ready ? `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL WORKSPACE</p><h1 id="page-title">A clear starting point.</h1><p class="intro-copy">Shared desktop and browser shell is ready. Account metadata and local TOTP are available in desktop runtime when storage capabilities are present.</p></section>
     <section class="release-panel" aria-labelledby="release-title"><div class="release-heading"><div><p class="section-kicker">CURRENT FOUNDATION</p><h2 id="release-title">Hybrid application shell</h2></div><span id="runtime-state" class="release-state"><span class="status-dot" aria-hidden="true"></span>Checking runtime</span></div>
@@ -33,10 +34,11 @@ function renderPage() {
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">ROADMAP DESTINATION</p><h1 id="page-title">${page.title}</h1><p class="intro-copy">This destination is not implemented in current foundation.</p></section>
     <section class="release-panel placeholder-panel"><p class="section-kicker">STATUS</p><h2>Coming soon</h2><p class="release-copy">No ${page.title.toLowerCase()} workflow is connected. This page is a real route placeholder and has no active controls.</p><a class="back-link" href="#dashboard">Return to Dashboard</a></section>`;
   document.getElementById('main-content').focus({ preventScroll: true });
-  if (page.ready && key !== 'accounts') void loadRuntimeStatus();
+  if (key === 'dashboard') void loadRuntimeStatus();
 }
 
 function createAccountClient() { return createAppClient(createRuntimeAdapter(window)); }
+function createProxyClient() { return createAppClient(createRuntimeAdapter(window)); }
 function setFeedback(element, message, error = false) {
   element.textContent = message;
   element.classList.toggle('error-state', error);
@@ -143,6 +145,173 @@ async function renderAccounts() {
   }
 
   await refreshAccounts();
+}
+
+async function renderProxies() {
+  content.innerHTML = `
+    <section class="intro" aria-labelledby="page-title"><p class="eyebrow">MANAJEMEN PROXY</p><h1 id="page-title">Proxy untuk akun Anda.</h1><p class="intro-copy">Atur koneksi proxy per akun, lalu uji negosiasi protokol ke target loopback lokal. Pemeriksaan tidak menghubungi situs pihak ketiga.</p></section>
+    <section class="release-panel account-panel proxy-panel" aria-labelledby="proxies-title"><div class="release-heading"><div><p class="section-kicker">KONEKSI AKUN</p><h2 id="proxies-title">Daftar proxy</h2></div><button class="primary-button" id="add-proxy" type="button">Tambah proxy</button></div>
+      <p id="proxy-capability" class="account-note" role="status">Memeriksa penyimpanan proxy…</p><p id="proxy-feedback" class="account-feedback" role="status" aria-live="polite"></p>
+      <div class="proxy-filters"><label for="proxy-search">Cari proxy</label><input id="proxy-search" type="search" placeholder="Nama atau host"><label for="proxy-protocol">Protokol</label><select id="proxy-protocol"><option value="all">Semua protokol</option><option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option></select><label for="proxy-status">Status</label><select id="proxy-status"><option value="all">Semua status</option><option value="healthy">Sehat</option><option value="unhealthy">Tidak sehat</option><option value="unknown">Belum diperiksa</option></select></div>
+      <div id="proxy-list" class="account-list"><p class="loading-state" role="status">Memuat data proxy…</p></div></section>
+    <dialog id="proxy-dialog" class="account-dialog" aria-labelledby="proxy-dialog-title"><form id="proxy-form" method="dialog" novalidate><div class="dialog-heading"><div><p class="section-kicker">KONFIGURASI KONEKSI</p><h2 id="proxy-dialog-title">Tambah proxy</h2></div><button class="icon-button" type="button" data-proxy-close aria-label="Tutup formulir proxy">Tutup</button></div>
+      <input id="proxy-id" type="hidden"><label for="proxy-label">Nama proxy</label><input id="proxy-label" required maxlength="128" autocomplete="off"><label for="proxy-protocol-input">Protokol</label><select id="proxy-protocol-input"><option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option></select><label for="proxy-host">Host</label><input id="proxy-host" required maxlength="253" autocomplete="url"><label for="proxy-port">Port</label><input id="proxy-port" type="number" required min="1" max="65535" step="1"><p class="proxy-secret-note">Kredensial opsional disimpan terenkripsi. Formulir tidak mengisi ulang atau menampilkan kredensial tersimpan.</p><label for="proxy-username">Nama pengguna</label><input id="proxy-username" autocomplete="username"><label for="proxy-password">Kata sandi</label><input id="proxy-password" type="password" autocomplete="new-password"><label class="proxy-check"><input id="proxy-clear-credentials" type="checkbox"> Hapus kredensial tersimpan saat menyimpan</label><p id="proxy-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-proxy-close>Batal</button><button class="primary-button" type="submit">Simpan proxy</button></div></form></dialog>
+    <dialog id="proxy-detail-dialog" class="account-dialog" aria-labelledby="proxy-detail-title"><div class="dialog-heading"><div><p class="section-kicker">RINCIAN DAN PEMERIKSAAN</p><h2 id="proxy-detail-title">Rincian proxy</h2></div><button class="icon-button" type="button" data-detail-close aria-label="Tutup rincian proxy">Tutup</button></div><p class="proxy-test-note">Uji mengukur negosiasi proxy dan koneksi ke layanan loopback lokal. Tidak membuktikan akses internet atau akses platform.</p><label for="proxy-test-timeout">Batas waktu pemeriksaan (ms)</label><input id="proxy-test-timeout" type="number" min="100" max="30000" step="100" value="5000"><div id="proxy-detail-content"></div><div class="dialog-actions"><button class="secondary-button" type="button" data-detail-close>Tutup</button></div></dialog>
+    <dialog id="proxy-delete-dialog" class="account-dialog" aria-labelledby="proxy-delete-title"><form id="proxy-delete-form" method="dialog"><div class="dialog-heading"><div><p class="section-kicker">HAPUS PROXY</p><h2 id="proxy-delete-title">Konfirmasi penghapusan</h2></div><button class="icon-button" type="button" data-delete-close aria-label="Tutup konfirmasi penghapusan">Tutup</button></div><p id="proxy-delete-copy" class="release-copy"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-delete-close>Batal</button><button class="primary-button destructive-button" type="submit">Hapus proxy</button></div></form></dialog>`;
+
+  const client = createProxyClient();
+  const capability = document.getElementById('proxy-capability');
+  const list = document.getElementById('proxy-list');
+  const feedback = document.getElementById('proxy-feedback');
+  const addButton = document.getElementById('add-proxy');
+  const proxyDialog = document.getElementById('proxy-dialog');
+  const detailDialog = document.getElementById('proxy-detail-dialog');
+  const deleteDialog = document.getElementById('proxy-delete-dialog');
+  let enabled = false;
+  let proxies = [];
+  let accounts = [];
+  let assignments = [];
+  let histories = {};
+  const capabilityResult = await client.proxies.getCapabilities();
+  enabled = Boolean(capabilityResult.ok && capabilityResult.data.available);
+  const browserMode = client.runtime === 'web';
+  setFeedback(capability, enabled ? 'Penyimpanan desktop tersedia. Kredensial disimpan terenkripsi oleh OS.' : browserMode ? 'Mode browser hanya menampilkan status kapabilitas. Server lokal tidak menyediakan pengelolaan, penugasan, atau pemeriksaan proxy.' : capabilityResult.data?.reason || capabilityResult.error?.message || 'Penyimpanan proxy desktop tidak tersedia.', !enabled);
+  addButton.disabled = !enabled;
+  ['proxy-search', 'proxy-protocol', 'proxy-status'].forEach((id) => { document.getElementById(id).disabled = !enabled; });
+  addButton.addEventListener('click', () => openProxyDialog());
+  document.querySelectorAll('[data-proxy-close]').forEach((button) => button.addEventListener('click', () => proxyDialog.close()));
+  document.querySelectorAll('[data-detail-close]').forEach((button) => button.addEventListener('click', () => detailDialog.close()));
+  document.querySelectorAll('[data-delete-close]').forEach((button) => button.addEventListener('click', () => deleteDialog.close()));
+  deleteDialog.addEventListener('click', (event) => { if (event.target === deleteDialog) deleteDialog.close(); });
+  document.getElementById('proxy-delete-form').addEventListener('submit', confirmRemoveProxy);
+  proxyDialog.addEventListener('click', (event) => { if (event.target === proxyDialog) proxyDialog.close(); });
+  detailDialog.addEventListener('click', (event) => { if (event.target === detailDialog) detailDialog.close(); });
+  document.getElementById('proxy-form').addEventListener('submit', saveProxy);
+  ['proxy-search', 'proxy-protocol', 'proxy-status'].forEach((id) => document.getElementById(id).addEventListener('input', renderList));
+  document.getElementById('proxy-protocol').addEventListener('change', renderList);
+  if (!enabled) {
+    list.innerHTML = '<p class="error-state" role="alert">Data proxy tidak dimuat. Buka aplikasi desktop dengan SQLite dan enkripsi OS yang tersedia untuk mengelola proxy.</p>';
+    return;
+  }
+  await refreshData();
+
+  function openProxyDialog(proxy = null) {
+    const form = document.getElementById('proxy-form'); form.reset();
+    document.getElementById('proxy-id').value = proxy?.id || '';
+    document.getElementById('proxy-label').value = proxy?.label || '';
+    document.getElementById('proxy-protocol-input').value = proxy?.protocol || 'http';
+    document.getElementById('proxy-host').value = proxy?.host || '';
+    document.getElementById('proxy-port').value = proxy?.port || '';
+    document.getElementById('proxy-dialog-title').textContent = proxy ? 'Ubah proxy' : 'Tambah proxy';
+    document.getElementById('proxy-clear-credentials').hidden = !proxy;
+    document.getElementById('proxy-form-message').textContent = '';
+    proxyDialog.showModal(); document.getElementById('proxy-label').focus();
+  }
+
+  async function refreshData() {
+    list.innerHTML = '<p class="loading-state" role="status">Memuat data proxy dan akun…</p>';
+    const results = await Promise.all([client.proxies.list(), client.proxies.listAssignments(), client.accounts.list()]);
+    const failed = results.find((result) => !result.ok);
+    if (failed) { list.innerHTML = `<p class="error-state" role="alert">${escapeHtml(failed.error.message)}</p>`; return; }
+    [proxies, assignments, accounts] = results.map((result) => result.data);
+    renderList();
+  }
+
+  function renderList() {
+    const query = document.getElementById('proxy-search').value.trim().toLocaleLowerCase();
+    const protocol = document.getElementById('proxy-protocol').value;
+    const status = document.getElementById('proxy-status').value;
+    const rows = proxies.filter((proxy) => (!query || `${proxy.label} ${proxy.host}`.toLocaleLowerCase().includes(query)) && (protocol === 'all' || proxy.protocol === protocol) && (status === 'all' || (proxy.status || 'unknown') === status));
+    if (!proxies.length) { list.innerHTML = '<div class="empty-state"><h3>Belum ada proxy</h3><p>Tambahkan endpoint yang ingin dipakai akun.</p><button class="secondary-button" type="button" id="empty-add-proxy">Tambah proxy</button></div>'; document.getElementById('empty-add-proxy').addEventListener('click', () => openProxyDialog()); return; }
+    if (!rows.length) { list.innerHTML = '<div class="empty-state"><h3>Tidak ada hasil</h3><p>Ubah kata pencarian atau filter protokol dan status.</p></div>'; return; }
+    list.innerHTML = `<div class="proxy-table-wrap"><table class="account-table proxy-table"><thead><tr><th scope="col">Proxy</th><th scope="col">Endpoint</th><th scope="col">Status</th><th scope="col">Akun</th><th scope="col">Aksi</th></tr></thead><tbody>${rows.map((proxy) => { const users = assignments.filter((item) => item.proxy_id === proxy.id && item.status === 'active'); return `<tr><td>${escapeHtml(proxy.label)}<small>${escapeHtml(proxy.protocol.toUpperCase())}</small></td><td>${escapeHtml(proxy.host)}:${proxy.port}</td><td><span class="proxy-status status-${escapeHtml(proxy.status || 'unknown')}">${statusLabel(proxy.status)}</span></td><td>${users.length ? users.map((item) => escapeHtml(accountLabel(item.account_id))).join(', ') : 'Belum ditetapkan'}</td><td><div class="account-actions"><button class="text-button" type="button" data-detail="${escapeHtml(proxy.id)}">Rincian</button><button class="text-button" type="button" data-edit-proxy="${escapeHtml(proxy.id)}">Ubah</button><button class="text-button" type="button" data-check="${escapeHtml(proxy.id)}">Periksa</button><button class="text-button destructive-button" type="button" data-delete-proxy="${escapeHtml(proxy.id)}">Hapus</button></div></td></tr>`; }).join('')}</tbody></table></div>`;
+    list.querySelectorAll('[data-detail]').forEach((button) => button.addEventListener('click', () => openDetails(button.dataset.detail)));
+    list.querySelectorAll('[data-edit-proxy]').forEach((button) => button.addEventListener('click', () => openProxyDialog(proxies.find((proxy) => proxy.id === button.dataset.editProxy))));
+    list.querySelectorAll('[data-check]').forEach((button) => button.addEventListener('click', () => testProxy(button.dataset.check)));
+    list.querySelectorAll('[data-delete-proxy]').forEach((button) => button.addEventListener('click', () => removeProxy(button.dataset.deleteProxy)));
+  }
+
+  function accountLabel(id) { const account = accounts.find((item) => item.id === id); return account ? `${account.platform}: ${account.label}` : 'Akun tidak ditemukan'; }
+  function statusLabel(status) { return ({ healthy: 'Sehat', unhealthy: 'Tidak sehat', unknown: 'Belum diperiksa' })[status] || 'Belum diperiksa'; }
+
+  async function saveProxy(event) {
+    event.preventDefault(); const form = event.currentTarget;
+    if (!form.reportValidity()) return;
+    const id = document.getElementById('proxy-id').value;
+    const username = document.getElementById('proxy-username').value;
+    const password = document.getElementById('proxy-password').value;
+    if (Boolean(username) !== Boolean(password)) { document.getElementById('proxy-form-message').textContent = 'Isi nama pengguna dan kata sandi bersama-sama.'; return; }
+    const payload = { label: document.getElementById('proxy-label').value, protocol: document.getElementById('proxy-protocol-input').value, host: document.getElementById('proxy-host').value, port: Number(document.getElementById('proxy-port').value) };
+    if (username) { payload.username = username; payload.password = password; }
+    if (id) { payload.id = id; if (!username && document.getElementById('proxy-clear-credentials').checked) payload.clearCredentials = true; }
+    const result = id ? await client.proxies.update(payload) : await client.proxies.create(payload);
+    if (!result.ok) { document.getElementById('proxy-form-message').textContent = result.error.message; return; }
+    proxyDialog.close(); setFeedback(feedback, id ? 'Proxy diperbarui.' : 'Proxy ditambahkan.'); await refreshData();
+  }
+
+  async function removeProxy(id) {
+    const proxy = proxies.find((item) => item.id === id);
+    if (!proxy) return;
+    document.getElementById('proxy-delete-copy').textContent = `Hapus proxy “${proxy.label}”? Penugasan terkait juga akan terlepas.`;
+    document.getElementById('proxy-delete-form').dataset.proxyId = id;
+    deleteDialog.showModal();
+  }
+
+  async function confirmRemoveProxy(event) {
+    event.preventDefault();
+    const id = event.currentTarget.dataset.proxyId;
+    const result = await client.proxies.delete({ id });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    deleteDialog.close();
+    setFeedback(feedback, 'Proxy dihapus.'); await refreshData();
+  }
+
+  async function testProxy(id) {
+    const timeoutMs = Number(document.getElementById('proxy-test-timeout').value);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 30000) {
+      setFeedback(feedback, 'Batas waktu harus berupa bilangan bulat 100 sampai 30000 ms.', true);
+      return;
+    }
+    setFeedback(feedback, 'Menguji protokol proxy ke target loopback…');
+    const result = await client.proxies.test({ proxyId: id, timeoutMs });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    histories[id] = result.data;
+    setFeedback(feedback, `${statusLabel(result.data.status)}. Negosiasi protokol, ${result.data.latencyMs} ms, diperiksa ${new Date(result.data.checkedAt).toLocaleString('id-ID')}.`);
+    await refreshData();
+  }
+
+  async function openDetails(id) {
+    const proxy = proxies.find((item) => item.id === id); if (!proxy) return;
+    const detail = document.getElementById('proxy-detail-content');
+    detail.innerHTML = '<p class="loading-state" role="status">Memuat rincian…</p>';
+    detailDialog.showModal();
+    const historyResult = await client.proxies.history({ proxyId: id, limit: 50 });
+    histories[id] = historyResult.ok ? historyResult.data : [];
+    const users = assignments.filter((item) => item.proxy_id === id && item.status === 'active');
+    detail.innerHTML = `<dl class="proxy-detail-grid"><dt>Host</dt><dd>${escapeHtml(proxy.host)}:${proxy.port}</dd><dt>Protokol</dt><dd>${escapeHtml(proxy.protocol.toUpperCase())}</dd><dt>Status</dt><dd>${statusLabel(proxy.status)}</dd><dt>Pemeriksaan terakhir</dt><dd>${escapeHtml(histories[id]?.[0] ? new Date(histories[id][0].checked_at).toLocaleString('id-ID') : 'Belum diperiksa')}</dd><dt>Latensi terakhir</dt><dd>${histories[id]?.[0]?.latency_ms === null || histories[id]?.[0]?.latency_ms === undefined ? 'Belum tersedia' : `${histories[id][0].latency_ms} ms`}</dd></dl><h3>Akun pengguna</h3>${users.length ? `<ul class="proxy-user-list">${users.map((item) => `<li>${escapeHtml(accountLabel(item.account_id))}</li>`).join('')}</ul>` : '<p>Belum ada akun yang ditetapkan.</p>'}<div class="assignment-editor"><h3>Penugasan manual</h3>${accounts.length ? `<label for="assignment-account">Akun</label><select id="assignment-account"><option value="" selected disabled>Pilih akun</option>${accounts.map((account) => `<option value="${escapeHtml(account.id)}">${escapeHtml(account.platform)}: ${escapeHtml(account.label)}</option>`).join('')}</select><label for="assignment-policy">Kebijakan</label><select id="assignment-policy"><option value="dedicated">Khusus</option><option value="sticky">Sticky</option></select>` : '<p>Belum ada akun. Tambahkan akun sebelum membuat penugasan.</p>'}<div class="dialog-actions"><button class="secondary-button" id="assign-account" type="button" ${accounts.length ? '' : 'disabled'}>Tetapkan atau ganti</button><button class="secondary-button" id="unassign-account" type="button" ${accounts.length ? '' : 'disabled'}>Lepaskan proxy</button></div></div><h3>Riwayat pemeriksaan</h3>${historyResult.ok ? (histories[id].length ? `<ul class="proxy-history">${histories[id].map((item) => `<li><span>${statusLabel(item.status)}${item.latency_ms === null ? '' : ` · ${item.latency_ms} ms`}</span><time>${escapeHtml(new Date(item.checked_at).toLocaleString('id-ID'))}</time></li>`).join('')}</ul>` : '<p>Belum ada hasil pemeriksaan.</p>') : `<p class="error-state" role="alert">${escapeHtml(historyResult.error.message)}</p>`}<p id="assignment-feedback" class="account-feedback" role="status" aria-live="polite"></p>`;
+    const accountSelect = document.getElementById('assignment-account');
+    const policySelect = document.getElementById('assignment-policy');
+    function syncAssignmentPolicy() {
+      const currentAssignment = assignments.find((item) => item.account_id === accountSelect.value);
+      if (currentAssignment) policySelect.value = currentAssignment.policy;
+    }
+    accountSelect?.addEventListener('change', syncAssignmentPolicy);
+    if (accountSelect && assignments.some((item) => item.account_id === accountSelect.value)) syncAssignmentPolicy();
+    document.getElementById('assign-account')?.addEventListener('click', async () => {
+      if (!accountSelect.value) { setFeedback(document.getElementById('assignment-feedback'), 'Pilih akun terlebih dahulu.', true); return; }
+      const result = await client.proxies.assign({ accountId: accountSelect.value, proxyId: id, policy: document.getElementById('assignment-policy').value });
+      if (!result.ok) { setFeedback(document.getElementById('assignment-feedback'), result.error.message, true); return; }
+      setFeedback(document.getElementById('assignment-feedback'), 'Penugasan proxy diperbarui.'); await refreshData(); await openDetails(id);
+    });
+    document.getElementById('unassign-account')?.addEventListener('click', async () => {
+      if (!accountSelect.value) { setFeedback(document.getElementById('assignment-feedback'), 'Pilih akun terlebih dahulu.', true); return; }
+      const accountId = accountSelect.value; const assigned = assignments.some((item) => item.account_id === accountId && item.proxy_id === id);
+      if (!assigned) { setFeedback(document.getElementById('assignment-feedback'), 'Akun ini tidak menggunakan proxy tersebut.', true); return; }
+      const result = await client.proxies.unassign({ accountId, policy: document.getElementById('assignment-policy').value });
+      if (!result.ok) { setFeedback(document.getElementById('assignment-feedback'), result.error.message, true); return; }
+      setFeedback(document.getElementById('assignment-feedback'), 'Proxy dilepaskan dari akun.'); await refreshData(); await openDetails(id);
+    });
+  }
 }
 
 async function loadRuntimeStatus() {

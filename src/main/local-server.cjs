@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { APP_INFO, normalizeFailure } = require('../shared/app-contract.cjs');
 const { createAppServices } = require('../shared/app-services.cjs');
+const { createProxyServices } = require('../shared/proxy-services.cjs');
 
 const RENDERER_ROOT = path.resolve(__dirname, '..', 'renderer');
 const MIME_TYPES = Object.freeze({
@@ -43,6 +44,7 @@ function decodeAssetPath(pathname) {
 function createServer({ port = parsePort(), name = APP_INFO.name, version = APP_INFO.version } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be an integer from 1 to 65535');
   const services = createAppServices({ name, version });
+  const proxyServices = createProxyServices({ repository: null, secureStorageAvailable: false });
   const server = http.createServer((request, response) => {
     securityHeaders(response);
     const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`]);
@@ -65,7 +67,8 @@ function createServer({ port = parsePort(), name = APP_INFO.name, version = APP_
       const endpoints = {
         '/api/health': services.getHealth,
         '/api/app-info': services.getInfo,
-        '/api/version': services.getVersion
+        '/api/version': services.getVersion,
+        '/api/proxies/capabilities': proxyServices.getCapabilities
       };
       if (!Object.hasOwn(endpoints, url.pathname) || url.search || url.hash) return sendJson(response, 404, normalizeFailure(new Error('Route not found')));
       return endpoints[url.pathname]().then((result) => sendJson(response, 200, result)).catch((error) => sendJson(response, 500, normalizeFailure(error)));

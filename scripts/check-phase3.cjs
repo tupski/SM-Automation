@@ -47,7 +47,7 @@ async function main() {
     assert.deepEqual((await service.verifyTotp({ id: created.data.id, code: '999999' })).data, { valid: false });
     assert.equal(repository.getSecret({ ownerType: 'account', ownerId: created.data.id, purpose: 'totp' }), setup.data.secret);
     const rawSchema = repository.schemaVersion;
-    assert.equal(rawSchema, 1);
+    assert.equal(rawSchema, 2);
     assert.equal(await service.deleteAccount({ id: created.data.id }).then((result) => result.data.deleted), true);
     assert.equal(repository.getSecret({ ownerType: 'account', ownerId: created.data.id, purpose: 'totp' }), null);
   } finally { repository.close(); }

@@ -102,6 +102,28 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .dialog-message { min-height: 18px; margin: 12px 0 0; color: #842e19; font-size: 12px; }
 .totp-secret { display: block; overflow-wrap: anywhere; padding: 12px; border: 1px solid #c9cec4; background: #f3f1e9; font-family: Consolas, monospace; font-size: 13px; user-select: all; }
 .main-footer { display: flex; justify-content: space-between; gap: 12px; padding: 28px 0 22px; color: #59645d; font-size: 10px; }
+.proxy-filters { display: grid; grid-template-columns: auto minmax(140px, 1fr) auto minmax(130px, .6fr) auto minmax(145px, .7fr); align-items: center; gap: 8px; margin: 18px 0 4px; }
+.proxy-filters label, .assignment-editor label { color: #49534c; font-size: 11px; font-weight: 700; }
+.proxy-filters input, .proxy-filters select, .assignment-editor select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid #9ca49b; border-radius: 0; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.proxy-table-wrap { overflow-x: auto; border-top: 1px solid var(--line); }
+.proxy-table { min-width: 720px; }
+.proxy-table td small { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; }
+.proxy-status { display: inline-block; padding: 4px 6px; border: 1px solid currentColor; color: #49534c; font-size: 10px; white-space: nowrap; }
+.proxy-status.status-healthy { color: #315b3b; }
+.proxy-status.status-unhealthy { color: #842e19; }
+.proxy-detail-grid { display: grid; grid-template-columns: minmax(90px, .45fr) minmax(0, 1fr); gap: 9px 14px; margin: 0 0 22px; font-size: 12px; }
+.proxy-detail-grid dt { color: var(--muted); }
+.proxy-detail-grid dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-weight: 600; }
+.proxy-user-list, .proxy-history { margin: 0 0 22px; padding-left: 20px; font-size: 12px; line-height: 1.8; }
+.assignment-editor { padding: 15px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.assignment-editor h3, #proxy-detail-content h3 { margin: 0 0 10px; font-size: 14px; }
+.assignment-editor label { display: block; margin: 10px 0 5px; }
+.proxy-history { padding: 0; list-style: none; }
+.proxy-history li { display: flex; justify-content: space-between; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.proxy-history time { color: var(--muted); text-align: right; }
+.proxy-secret-note { margin: 16px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.proxy-check { display: flex !important; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.proxy-check input { width: 18px; height: 18px; }
 @media (max-width: 960px) {
   .app-frame { grid-template-columns: 220px minmax(0, 1fr); }
   .sidebar { padding-right: 11px; padding-left: 11px; }
@@ -122,6 +144,11 @@ button:disabled { cursor: not-allowed; opacity: .58; }
   .account-panel { padding: 18px 15px; }
   .release-heading { flex-direction: column; gap: 8px; }
   .account-table { min-width: 520px; }
+  .proxy-filters { grid-template-columns: 1fr; gap: 5px; }
+  .proxy-filters label:not(:first-child) { margin-top: 8px; }
+  .proxy-table { min-width: 720px; }
+  .proxy-history li { align-items: flex-start; flex-direction: column; gap: 2px; }
+  .proxy-history time { text-align: left; }
   .account-dialog { padding: 19px; }
   .section-head { display: block; }
   .section-note { margin-top: 9px; }

@@ -11,7 +11,11 @@ const IPC_CHANNELS = Object.freeze({
   getInfo: 'app:get-info', getVersion: 'app:get-version', getHealth: 'app:get-health',
   getAccountCapabilities: 'accounts:capabilities', listAccounts: 'accounts:list', createAccount: 'accounts:create',
   updateAccount: 'accounts:update', deleteAccount: 'accounts:delete', beginTotpSetup: 'accounts:totp-begin',
-  confirmTotpSetup: 'accounts:totp-confirm', verifyTotp: 'accounts:totp-verify'
+  confirmTotpSetup: 'accounts:totp-confirm', verifyTotp: 'accounts:totp-verify',
+  getProxyCapabilities: 'proxies:capabilities', listProxies: 'proxies:list', createProxy: 'proxies:create',
+  updateProxy: 'proxies:update', deleteProxy: 'proxies:delete', assignProxy: 'proxies:assign',
+  unassignProxy: 'proxies:unassign', listProxyAssignments: 'proxies:assignments-list',
+  getProxyHistory: 'proxies:history', testProxy: 'proxies:test'
 });
 let dataRepository = null;
 
@@ -34,6 +38,8 @@ function authorizeIpcSender(event) {
 function registerIpcHandlers() {
   const secureStorageAvailable = Boolean(safeStorage?.isEncryptionAvailable?.());
   const services = createAppServices({ name: app.getName(), version: app.getVersion(), repository: dataRepository, secureStorageAvailable });
+  const { createProxyServices } = require('../shared/proxy-services.cjs');
+  const proxies = createProxyServices({ repository: dataRepository, secureStorageAvailable });
   const handlers = {
     [IPC_CHANNELS.getInfo]: services.getInfo,
     [IPC_CHANNELS.getVersion]: services.getVersion,
@@ -45,12 +51,22 @@ function registerIpcHandlers() {
     [IPC_CHANNELS.deleteAccount]: (input) => services.deleteAccount(input),
     [IPC_CHANNELS.beginTotpSetup]: (input) => services.beginTotpSetup(input),
     [IPC_CHANNELS.confirmTotpSetup]: (input) => services.confirmTotpSetup(input),
-    [IPC_CHANNELS.verifyTotp]: (input) => services.verifyTotp(input)
+    [IPC_CHANNELS.verifyTotp]: (input) => services.verifyTotp(input),
+    [IPC_CHANNELS.getProxyCapabilities]: proxies.getCapabilities,
+    [IPC_CHANNELS.listProxies]: proxies.list,
+    [IPC_CHANNELS.createProxy]: (input) => proxies.create(input),
+    [IPC_CHANNELS.updateProxy]: (input) => proxies.update(input),
+    [IPC_CHANNELS.deleteProxy]: (input) => proxies.remove(input),
+    [IPC_CHANNELS.assignProxy]: (input) => proxies.assign(input),
+    [IPC_CHANNELS.unassignProxy]: (input) => proxies.unassign(input),
+    [IPC_CHANNELS.listProxyAssignments]: proxies.listAssignments,
+    [IPC_CHANNELS.getProxyHistory]: (input) => proxies.history(input),
+    [IPC_CHANNELS.testProxy]: (input) => proxies.test(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts].includes(channel);
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments].includes(channel);
       if (readOnly ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });

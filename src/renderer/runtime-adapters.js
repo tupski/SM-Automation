@@ -12,6 +12,14 @@ function unavailableAccountsApi() {
   });
 }
 
+function unavailableProxiesApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Operasi proxy memerlukan aplikasi desktop dengan SQLite dan enkripsi OS.' }) });
+  return Object.freeze({
+    getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Mode browser hanya menyediakan status kapabilitas; server lokal tidak memiliki route pengelolaan atau pemeriksaan proxy.' } }),
+    list: unavailable, create: unavailable, update: unavailable, delete: unavailable, assign: unavailable, unassign: unavailable, listAssignments: unavailable, history: unavailable, test: unavailable
+  });
+}
+
 function createDesktopAdapter(api) {
   if (!api || ['getInfo', 'getVersion', 'getHealth'].some((name) => typeof api[name] !== 'function')) {
     throw new Error('Electron preload app API unavailable');
@@ -34,8 +42,15 @@ function createDesktopAdapter(api) {
       getVersion: () => api.getVersion(),
       getHealth: () => api.getHealth()
     }),
-    accounts
+    accounts,
+    proxies: createProxyAdapter(api.proxies)
   });
+}
+
+function createProxyAdapter(proxyApi) {
+  const unavailable = unavailableProxiesApi();
+  const methods = ['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'];
+  return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof proxyApi?.[method] === 'function' ? (input) => proxyApi[method](input) : unavailable[method]])));
 }
 
 function createWebAdapter(baseUrl) {
@@ -58,7 +73,8 @@ function createWebAdapter(baseUrl) {
       getVersion: () => read('/api/version'),
       getHealth: () => read('/api/health')
     }),
-    accounts: unavailableAccountsApi()
+    accounts: unavailableAccountsApi(),
+    proxies: unavailableProxiesApi()
   });
 }
 
@@ -94,6 +110,15 @@ export function createAppClient(adapter) {
       update: (input) => accountCall('update', input), delete: (input) => accountCall('delete', input),
       beginTotpSetup: (input) => accountCall('beginTotpSetup', input), confirmTotpSetup: (input) => accountCall('confirmTotpSetup', input),
       verifyTotp: (input) => accountCall('verifyTotp', input)
-    })
+    }),
+    proxies: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'].map((method) => [method, (input) => accountCallProxy(adapter, method, input)])))
   });
+}
+
+async function accountCallProxy(adapter, method, input) {
+  try {
+    const response = await adapter.proxies[method](input);
+    if (response && typeof response.ok === 'boolean') return response;
+    return Object.freeze({ ok: true, data: response });
+  } catch (error) { return normalizeFailure(error); }
 }

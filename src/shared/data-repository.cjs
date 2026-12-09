@@ -104,22 +104,108 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
         .run(ownerType, requireText(ownerId, 'ownerId'), requireText(purpose, 'purpose', 128));
     }
 
+    const proxyColumns = 'id, label, protocol, host, port, status, created_at, updated_at';
+
+    function getProxy(id) {
+      return database.prepare(`SELECT ${proxyColumns} FROM proxies WHERE id = ?`).get(requireText(id, 'id')) ?? null;
+    }
+
+    function listProxies() {
+      return database.prepare(`SELECT ${proxyColumns} FROM proxies ORDER BY created_at, id`).all();
+    }
+
     function createProxy({ id = randomUUID(), label, protocol, host, port, status = 'unknown' }) {
       if (!PROXY_PROTOCOLS.has(protocol)) throw new TypeError('Unsupported proxy protocol');
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TypeError('Proxy port must be an integer from 1 to 65535');
+      const proxyId = requireText(id, 'id');
       const now = clock();
       database.prepare('INSERT INTO proxies(id, label, protocol, host, port, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(requireText(id, 'id'), requireText(label, 'label'), protocol, requireText(host, 'host'), port, requireText(status, 'status'), now, now);
-      return database.prepare('SELECT id, label, protocol, host, port, status, created_at, updated_at FROM proxies WHERE id = ?').get(id);
+        .run(proxyId, requireText(label, 'label'), protocol, requireText(host, 'host', 253), port, requireText(status, 'status'), now, now);
+      return getProxy(proxyId);
+    }
+
+    function updateProxy({ id, label, protocol, host, port }) {
+      if (!PROXY_PROTOCOLS.has(protocol)) throw new TypeError('Unsupported proxy protocol');
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TypeError('Proxy port must be an integer from 1 to 65535');
+      const proxyId = requireText(id, 'id');
+      const changed = database.prepare('UPDATE proxies SET label = ?, protocol = ?, host = ?, port = ?, updated_at = ? WHERE id = ?')
+        .run(requireText(label, 'label'), protocol, requireText(host, 'host', 253), port, clock(), proxyId);
+      if (!Number(changed.changes)) throw new Error('Proxy not found');
+      return getProxy(proxyId);
+    }
+
+    function deleteProxy(id) {
+      const proxyId = requireText(id, 'id');
+      database.prepare('DELETE FROM secret_blobs WHERE owner_type = ? AND owner_id = ?').run('proxy', proxyId);
+      return Number(database.prepare('DELETE FROM proxies WHERE id = ?').run(proxyId).changes) > 0;
+    }
+
+    function setProxyCredential(proxyId, username, password) {
+      const id = requireText(proxyId, 'proxyId');
+      if (!getProxy(id)) throw new Error('Proxy not found');
+      if ((username === null || username === undefined) && (password === null || password === undefined)) {
+        deleteSecret({ ownerType: 'proxy', ownerId: id, purpose: 'auth' });
+        return false;
+      }
+      const user = requireText(username, 'username', 256);
+      const pass = requireText(password, 'password', 1024);
+      saveSecret({ ownerType: 'proxy', ownerId: id, purpose: 'auth', value: JSON.stringify({ username: user, password: pass }) });
+      return true;
+    }
+
+    function getProxyCredential(proxyId) {
+      const value = getSecret({ ownerType: 'proxy', ownerId: requireText(proxyId, 'proxyId'), purpose: 'auth' });
+      if (value === null) return null;
+      let credential;
+      try { credential = JSON.parse(value); } catch { throw new Error('Stored proxy credential is invalid; re-enter credentials'); }
+      if (!credential || typeof credential.username !== 'string' || typeof credential.password !== 'string') throw new Error('Stored proxy credential is invalid; re-enter credentials');
+      return credential;
+    }
+
+    function updateProxyStatus({ proxyId, status }) {
+      const id = requireText(proxyId, 'proxyId');
+      const changed = database.prepare('UPDATE proxies SET status = ?, updated_at = ? WHERE id = ?').run(requireText(status, 'status', 32), clock(), id);
+      if (!Number(changed.changes)) throw new Error('Proxy not found');
+    }
+
+    function recordProxyCheck({ id = randomUUID(), proxyId, accountId = null, status, latencyMs = null, errorCode = null }) {
+      const checkId = requireText(id, 'id');
+      database.prepare('INSERT INTO proxy_connection_history(id, proxy_id, account_id, status, latency_ms, error_code, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(checkId, requireText(proxyId, 'proxyId'), accountId === null ? null : requireText(accountId, 'accountId'), requireText(status, 'status', 32), latencyMs, errorCode === null ? null : requireText(errorCode, 'errorCode', 64), clock());
+      return database.prepare('SELECT id, proxy_id, account_id, status, latency_ms, error_code, checked_at FROM proxy_connection_history WHERE id = ?').get(checkId);
+    }
+
+    function listProxyHistory(proxyId, limit = 50) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new TypeError('History limit must be from 1 to 200');
+      return database.prepare('SELECT id, proxy_id, account_id, status, latency_ms, error_code, checked_at FROM proxy_connection_history WHERE proxy_id = ? ORDER BY checked_at DESC, id DESC LIMIT ?')
+        .all(requireText(proxyId, 'proxyId'), limit);
+    }
+
+    function getAccountProxyAssignment(accountId) {
+      return database.prepare(`SELECT a.account_id, a.proxy_id, a.policy, a.status, a.assigned_at,
+        p.label AS proxy_label, p.protocol, p.host, p.port, p.status AS proxy_status
+        FROM proxy_assignments a LEFT JOIN proxies p ON p.id = a.proxy_id WHERE a.account_id = ?`)
+        .get(requireText(accountId, 'accountId')) ?? null;
+    }
+
+    function listProxyAssignments() {
+      return database.prepare(`SELECT a.account_id, a.proxy_id, a.policy, a.status, a.assigned_at,
+        p.label AS proxy_label, p.protocol, p.host, p.port, p.status AS proxy_status
+        FROM proxy_assignments a LEFT JOIN proxies p ON p.id = a.proxy_id ORDER BY a.assigned_at, a.account_id`).all();
     }
 
     function assignProxy({ id = randomUUID(), accountId, proxyId = null, policy = 'dedicated', status = 'active' }) {
       if (!['dedicated', 'sticky'].includes(policy)) throw new TypeError('Invalid proxy assignment policy');
+      const account = requireText(accountId, 'accountId');
+      const proxy = proxyId === null ? null : requireText(proxyId, 'proxyId');
+      if (!getAccount(account)) throw new Error('Account not found');
+      if (proxy !== null && !getProxy(proxy)) throw new Error('Proxy not found');
       const now = clock();
       database.prepare(`INSERT INTO proxy_assignments(id, account_id, proxy_id, policy, status, assigned_at)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(account_id) DO UPDATE SET proxy_id = excluded.proxy_id, policy = excluded.policy, status = excluded.status, assigned_at = excluded.assigned_at`)
-        .run(requireText(id, 'id'), requireText(accountId, 'accountId'), proxyId === null ? null : requireText(proxyId, 'proxyId'), policy, requireText(status, 'status'), now);
+        .run(requireText(id, 'id'), account, proxy, policy, requireText(status, 'status', 32), now);
+      return getAccountProxyAssignment(account);
     }
 
     function setSetting(key, value) {
@@ -137,7 +223,9 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
 
     return Object.freeze({
       schemaVersion: schema.version,
-      createAccount, getAccount, updateAccount, deleteAccount, listAccounts, createProxy, assignProxy,
+      createAccount, getAccount, updateAccount, deleteAccount, listAccounts,
+      createProxy, getProxy, listProxies, updateProxy, deleteProxy, setProxyCredential, getProxyCredential,
+      assignProxy, getAccountProxyAssignment, listProxyAssignments, updateProxyStatus, recordProxyCheck, listProxyHistory,
       saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()
     });

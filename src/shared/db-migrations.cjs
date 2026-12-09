@@ -73,6 +73,14 @@ const MIGRATIONS = Object.freeze([
       );
       CREATE INDEX secret_blobs_owner_idx ON secret_blobs(owner_type, owner_id);
     `
+  }),
+  Object.freeze({
+    version: 2,
+    name: 'phase4-proxy-auth-and-health',
+    sql: `
+      CREATE INDEX proxy_history_account_time_idx ON proxy_connection_history(account_id, checked_at);
+      CREATE INDEX proxy_history_status_time_idx ON proxy_connection_history(status, checked_at);
+    `
   })
 ]);
 

@@ -9,7 +9,8 @@
     "check:foundation": "node scripts/check-foundation.cjs",
     "check:hybrid": "node scripts/check-hybrid.cjs",
     "check:phase2": "node scripts/check-phase2.cjs",
-    "check:phase3": "node scripts/check-phase3.cjs"
+    "check:phase3": "node scripts/check-phase3.cjs",
+    "check:phase4": "node scripts/check-phase4.cjs"
   },
   "keywords": [],
   "author": "",
