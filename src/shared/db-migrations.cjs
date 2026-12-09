@@ -179,6 +179,45 @@ const MIGRATIONS = Object.freeze([
       CREATE INDEX content_drafts_status_idx ON content_drafts(status, updated_at);
       CREATE INDEX content_drafts_schedule_idx ON content_drafts(scheduled_at);
     `
+  }),
+  Object.freeze({
+    version: 7,
+    name: 'phase8-persistent-queue',
+    sql: `
+      CREATE TABLE queue_items (
+        id TEXT PRIMARY KEY,
+        draft_id TEXT NOT NULL REFERENCES content_drafts(id) ON DELETE CASCADE,
+        platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'threads', 'tiktok')),
+        account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+          CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'paused', 'cancelled')),
+        priority INTEGER NOT NULL DEFAULT 0 CHECK (priority BETWEEN -100 AND 100),
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        scheduled_at TEXT,
+        ready_at TEXT,
+        attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+        next_retry_at TEXT,
+        retry_delay_ms INTEGER CHECK (retry_delay_ms IS NULL OR retry_delay_ms >= 0),
+        retry_backoff_cap_ms INTEGER CHECK (retry_backoff_cap_ms IS NULL OR retry_backoff_cap_ms >= 0),
+        error_category TEXT CHECK (error_category IS NULL OR error_category IN ('transient', 'permanent', 'user_action_required')),
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX queue_items_status_idx ON queue_items(status, priority, sort_order, created_at);
+      CREATE INDEX queue_items_draft_idx ON queue_items(draft_id, platform, account_id, status);
+      CREATE INDEX queue_items_account_idx ON queue_items(account_id, status);
+      CREATE INDEX queue_items_retry_idx ON queue_items(next_retry_at);
+      CREATE TABLE queue_events (
+        id TEXT PRIMARY KEY,
+        item_id TEXT NOT NULL REFERENCES queue_items(id) ON DELETE CASCADE,
+        event TEXT NOT NULL,
+        attempt_count INTEGER,
+        message TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX queue_events_item_idx ON queue_events(item_id, created_at);
+    `
   })
 ]);
 

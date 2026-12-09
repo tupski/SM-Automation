@@ -235,3 +235,41 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .cal-status { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .cal-history { padding-left: 18px; }
 @media (max-width: 720px) { .cal-grid-inner.cal-month { grid-template-columns: repeat(2, 1fr); } .cal-cell { min-height: 64px; } }
+/* --- Persistent queue (phase 8) --- */
+.queue-filters { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 12px 0; }
+.queue-filters select { min-width: 140px; }
+.queue-table-wrap { overflow-x: auto; container-type: inline-size; }
+.queue-table-wrap:focus-visible { outline: 2px solid #315b48; outline-offset: 2px; }
+.queue-table { min-width: 920px; }
+.visually-hidden { position: absolute !important; clip-path: inset(50%) !important; overflow: hidden !important; inline-size: 1px !important; block-size: 1px !important; margin: -1px !important; padding: 0 !important; border: 0 !important; white-space: nowrap !important; }
+@media (pointer: coarse) {
+  .queue-table button, .queue-reorder button, .queue-filters select, .queue-inline-field select { min-block-size: 44px; }
+}
+@container (width < 600px) {
+  .queue-table { min-width: 0; }
+  .queue-table, .queue-table thead, .queue-table tbody, .queue-table tr, .queue-table th, .queue-table td { display: block; }
+  .queue-table thead { display: none; }
+  .queue-table tr { margin-block: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .queue-table td { display: grid; grid-template-columns: minmax(90px, 34%) minmax(0, 1fr); gap: 8px; padding: 6px; overflow-wrap: anywhere; }
+  .queue-table td:nth-child(1)::before { content: "Order"; }
+  .queue-table td:nth-child(2)::before { content: "Platform"; }
+  .queue-table td:nth-child(3)::before { content: "Account"; }
+  .queue-table td:nth-child(4)::before { content: "Status"; }
+  .queue-table td:nth-child(5)::before { content: "Priority"; }
+  .queue-table td:nth-child(6)::before { content: "Attempts"; }
+  .queue-table td:nth-child(7)::before { content: "Next retry"; }
+  .queue-table td:nth-child(8)::before { content: "Actions"; }
+}
+.queue-status { font-size: 0.78rem; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); display: inline-block; }
+.queue-status.queue-pending { border-color: #4a6da8; color: #4a6da8; }
+.queue-status.queue-processing { border-color: #a06a00; color: #a06a00; }
+.queue-status.queue-completed { border-color: #2c7a4b; color: #2c7a4b; }
+.queue-status.queue-failed, .queue-status.queue-cancelled { border-color: #b23b3b; color: #b23b3b; }
+.queue-status.queue-paused { border-color: #6b6b6b; color: #6b6b6b; }
+.queue-priority { display: flex; gap: 4px; margin-top: 4px; }
+.queue-priority .text-button { font-size: 0.75rem; padding: 0 4px; }
+.queue-reorder { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-top: 12px; }
+.queue-reorder input { flex: 1 1 320px; min-width: 220px; font-family: monospace; font-size: 0.78rem; }
+.queue-inline-field { display: flex; gap: 6px; align-items: center; font-size: 0.8rem; }
+.queue-inline-field select { min-width: 130px; }
+.queue-table small { display: block; font-size: 0.72rem; color: var(--muted, #666); }

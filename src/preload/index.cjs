@@ -49,6 +49,24 @@ const appApi = Object.freeze({
     delete: (input) => ipcRenderer.invoke('media:delete', input),
     read: (input) => ipcRenderer.invoke('media:read', input)
   }),
+  queue: Object.freeze({
+    getCapabilities: () => ipcRenderer.invoke('queue:capabilities'),
+    getStatuses: () => ipcRenderer.invoke('queue:statuses'),
+    list: (input) => ipcRenderer.invoke('queue:list', input),
+    getItem: (input) => ipcRenderer.invoke('queue:item-get', input),
+    queueDraft: (input) => ipcRenderer.invoke('queue:enqueue', input),
+    cancelItem: (input) => ipcRenderer.invoke('queue:cancel', input),
+    pauseItem: (input) => ipcRenderer.invoke('queue:pause', input),
+    resumeItem: (input) => ipcRenderer.invoke('queue:resume', input),
+    setPriority: (input) => ipcRenderer.invoke('queue:priority', input),
+    reorder: (input) => ipcRenderer.invoke('queue:reorder', input),
+    setGlobalPause: (input) => ipcRenderer.invoke('queue:global-pause', input),
+    getGlobalPause: () => ipcRenderer.invoke('queue:global-pause-get'),
+    setRetryPolicy: (input) => ipcRenderer.invoke('queue:retry-policy', input),
+    retryItem: (input) => ipcRenderer.invoke('queue:retry', input),
+    recover: () => ipcRenderer.invoke('queue:recover'),
+    runOnce: (input) => ipcRenderer.invoke('queue:run-once', input)
+  }),
   approval: Object.freeze({
     getCapabilities: () => ipcRenderer.invoke('approval:capabilities'),
     getStatuses: () => ipcRenderer.invoke('approval:statuses'),

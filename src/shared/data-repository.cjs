@@ -368,6 +368,296 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return database.prepare('SELECT id, draft_id, from_status, to_status, notes, actor, created_at FROM content_status_history WHERE draft_id=? ORDER BY created_at, id').all(requireText(draftId, 'draftId'));
     }
 
+    // ---- Phase 8: persistent queue ----
+    const QUEUE_STATUSES = new Set(['pending', 'processing', 'completed', 'failed', 'paused', 'cancelled']);
+    const queueColumns = 'id, draft_id, platform, account_id, status, priority, sort_order, scheduled_at, ready_at, attempt_count, next_retry_at, retry_delay_ms, retry_backoff_cap_ms, error_category, error_message, created_at, updated_at';
+
+    function sanitizeErrorText(value, max = 500) {
+      // Redact secret-bearing substrings before persistence. Applied in the trusted
+      // process only; nothing here may leak passwords, tokens, TOTP codes or proxy credentials.
+      return String(value ?? '')
+        .replace(/[\r\n\t]+/g, ' ')
+        .replace(/(password|passwd|pwd|secret|token|authorization|bearer)[^\s,;]*/gi, '$1=[redacted]')
+        .replace(/\b(otp|totp|code)\b[^0-9]{0,12}\d{4,8}/gi, '$1=[redacted]')
+        .replace(/\b(otp|totp|code)\b[^\s,;]*/gi, '$1=[redacted]')
+        .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[redacted-email]')
+        .slice(0, max);
+    }
+
+    function getQueueItem(id) {
+      return database.prepare(`SELECT ${queueColumns} FROM queue_items WHERE id=?`).get(requireText(id, 'id')) ?? null;
+    }
+
+    function listQueueItems({ statuses = [], platform = '', accountId = '' } = {}) {
+      if (!Array.isArray(statuses) || statuses.some((status) => !QUEUE_STATUSES.has(status))) throw new TypeError('Invalid queue status filter');
+      if (platform !== '' && !PLATFORMS.has(platform)) throw new TypeError('Unsupported platform filter');
+      const clauses = [];
+      const values = [];
+      if (statuses.length) { clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`); values.push(...statuses); }
+      if (platform) { clauses.push('platform=?'); values.push(platform); }
+      if (accountId) { clauses.push('account_id=?'); values.push(requireText(accountId, 'accountId')); }
+      const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+      return database.prepare(`SELECT ${queueColumns} FROM queue_items ${where} ORDER BY priority DESC, sort_order, created_at, id LIMIT 1000`).all(...values);
+    }
+
+    function listQueueEvents(itemId, limit = 50) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new TypeError('Queue event limit must be from 1 to 200');
+      return database.prepare('SELECT id, item_id, event, attempt_count, message, created_at FROM queue_events WHERE item_id=? ORDER BY created_at, id LIMIT ?')
+        .all(requireText(itemId, 'itemId'), limit);
+    }
+
+    function appendQueueEvent(itemId, event, { attemptCount = null, message = null } = {}) {
+      database.prepare('INSERT INTO queue_events(id, item_id, event, attempt_count, message, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(randomUUID(), requireText(itemId, 'itemId'), requireText(event, 'event', 64), attemptCount, message === null ? null : sanitizeErrorText(message), clock());
+    }
+
+    function enqueueDraft({ id = randomUUID(), draftId, accountId = null, priority = 0, scheduledAt = null, readyAt = null }) {
+      const draft = getDraft(requireText(draftId, 'draftId'));
+      if (!draft) throw new Error('Draft not found');
+      if (!['approved', 'scheduled'].includes(draft.status)) throw new Error(`Draft status ${draft.status} is not eligible for the queue`);
+      if (!Number.isInteger(priority) || priority < -100 || priority > 100) throw new TypeError('Priority must be an integer from -100 to 100');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const duplicate = database.prepare(`SELECT id FROM queue_items WHERE draft_id=? AND platform=? AND account_id IS ? AND status IN ('pending','processing','paused') LIMIT 1`)
+          .get(draft.id, draft.platform, accountId);
+        if (duplicate) throw new Error('Draft already has an active queue entry for this platform and account');
+        const maxSort = database.prepare('SELECT COALESCE(MAX(sort_order), 0) AS max_order FROM queue_items').get().max_order;
+        database.prepare(`INSERT INTO queue_items(id, draft_id, platform, account_id, status, priority, sort_order, scheduled_at, ready_at, attempt_count, next_retry_at, created_at, updated_at)
+          VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, 0, NULL, ?, ?)`)
+          .run(requireText(id, 'id'), draft.id, draft.platform, accountId, priority, maxSort + 1,
+            scheduledAt === null ? null : requireText(scheduledAt, 'scheduledAt', 40),
+            readyAt === null ? null : requireText(readyAt, 'readyAt', 40), now, now);
+        appendQueueEvent(id, 'enqueued', { message: `Queued from draft ${draft.id}` });
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(id);
+    }
+
+    function cancelQueueItem(id) {
+      const itemId = requireText(id, 'id');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (!['pending', 'paused', 'failed'].includes(current.status)) throw new Error(`Queue item in status ${current.status} cannot be cancelled`);
+        database.prepare("UPDATE queue_items SET status='cancelled', next_retry_at=NULL, updated_at=? WHERE id=?").run(now, itemId);
+        appendQueueEvent(itemId, 'cancelled');
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function setQueueItemStatus({ id, status, expectedStatus = null }) {
+      const itemId = requireText(id, 'id');
+      const target = requireText(status, 'status', 32);
+      if (!QUEUE_STATUSES.has(target)) throw new TypeError('Invalid queue status');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (expectedStatus !== null && current.status !== expectedStatus) {
+          throw new Error(`Queue item status changed concurrently; expected ${expectedStatus} but found ${current.status}`);
+        }
+        database.prepare('UPDATE queue_items SET status=?, next_retry_at=NULL, updated_at=? WHERE id=?').run(target, now, itemId);
+        appendQueueEvent(itemId, `status_${target}`);
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function updateQueuePriority({ id, priority }) {
+      const itemId = requireText(id, 'id');
+      if (!Number.isInteger(priority) || priority < -100 || priority > 100) throw new TypeError('Priority must be an integer from -100 to 100');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (current.status !== 'pending') throw new Error('Only pending queue items can change priority');
+        database.prepare('UPDATE queue_items SET priority=?, updated_at=? WHERE id=?').run(priority, now, itemId);
+        appendQueueEvent(itemId, 'priority_changed', { message: `Priority set to ${priority}` });
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function reorderQueueItems(orderedIds) {
+      if (!Array.isArray(orderedIds) || !orderedIds.length || orderedIds.length > 1000 || orderedIds.some((value) => typeof value !== 'string')) throw new TypeError('Ordered queue ids are required');
+      if (new Set(orderedIds).size !== orderedIds.length) throw new TypeError('Ordered queue ids must be unique');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const currentPending = database.prepare("SELECT id FROM queue_items WHERE status='pending' ORDER BY sort_order, id").all().map((row) => row.id);
+        if (orderedIds.length !== currentPending.length || orderedIds.some((id) => !currentPending.includes(id))) throw new Error('Reorder must include every pending queue item exactly once');
+        for (const [index, id] of orderedIds.entries()) {
+          const changed = database.prepare("UPDATE queue_items SET sort_order=?, updated_at=? WHERE id=? AND status='pending'").run(index + 1, now, id);
+          if (!Number(changed.changes)) throw new Error('Only pending queue items can be reordered');
+        }
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return listQueueItems({ statuses: ['pending'] });
+    }
+
+    function setGlobalQueuePaused(paused) {
+      database.prepare(`INSERT INTO app_settings(key, value_json, updated_at) VALUES ('queue.global_paused', ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`)
+        .run(JSON.stringify(Boolean(paused)), clock());
+      return Boolean(paused);
+    }
+
+    function isGlobalQueuePaused() {
+      const row = database.prepare('SELECT value_json FROM app_settings WHERE key=?').get('queue.global_paused');
+      return row ? JSON.parse(row.value_json) === true : false;
+    }
+
+    // Atomic claim: guarded UPDATE inside one transaction; two workers can never claim the same item.
+    function claimNextQueueItem({ workerId = 'worker' } = {}) {
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        if (isGlobalQueuePaused()) { database.exec('COMMIT'); return null; }
+        const candidates = database.prepare(`
+          SELECT id FROM queue_items
+          WHERE status='pending'
+            AND (ready_at IS NULL OR ready_at <= ?)
+            AND (next_retry_at IS NULL OR next_retry_at <= ?)
+          ORDER BY priority DESC, sort_order, created_at, id LIMIT 1`).all(now, now);
+        if (!candidates.length) { database.exec('COMMIT'); return null; }
+        const claimed = database.prepare(`UPDATE queue_items SET status='processing', updated_at=?, attempt_count=attempt_count+1 WHERE id=? AND status='pending'`).run(now, candidates[0].id);
+        if (!Number(claimed.changes)) { database.exec('ROLLBACK'); return null; }
+        const item = database.prepare(`SELECT ${queueColumns} FROM queue_items WHERE id=?`).get(candidates[0].id);
+        appendQueueEvent(item.id, 'claimed', { attemptCount: item.attempt_count, message: `Claimed by ${requireText(workerId, 'workerId', 128)}` });
+        database.exec('COMMIT');
+        return item;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+
+    function completeQueueItem({ id, message = null }) {
+      const itemId = requireText(id, 'id');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (current.status !== 'processing') throw new Error(`Queue item in status ${current.status} cannot be completed`);
+        database.prepare("UPDATE queue_items SET status='completed', next_retry_at=NULL, updated_at=? WHERE id=?").run(now, itemId);
+        appendQueueEvent(itemId, 'completed', { message: message === null ? null : sanitizeErrorText(message) });
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function failQueueItem({ id, category, message, maxAttempts = 3, retryDelayMs = 60000, backoffCapMs = 3600000 }) {
+      const itemId = requireText(id, 'id');
+      if (!['transient', 'permanent', 'user_action_required'].includes(category)) throw new TypeError('Invalid error category');
+      if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10) throw new TypeError('Max attempts must be from 1 to 10');
+      if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0) throw new TypeError('Retry delay must be a non-negative integer');
+      if (!Number.isInteger(backoffCapMs) || backoffCapMs < 0) throw new TypeError('Backoff cap must be a non-negative integer');
+      const sanitized = sanitizeErrorText(message);
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status, attempt_count FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (current.status !== 'processing') throw new Error(`Queue item in status ${current.status} cannot be failed`);
+        const retriesLeft = maxAttempts - current.attempt_count;
+        const willRetry = category === 'transient' && retriesLeft > 0;
+        let nextRetryAt = null;
+        let delayMs = null;
+        if (willRetry) {
+          const base = Math.min(retryDelayMs * Math.pow(2, Math.max(0, current.attempt_count - 1)), backoffCapMs);
+          delayMs = Math.round(base);
+          nextRetryAt = new Date(Date.parse(now) + delayMs).toISOString();
+        }
+        database.prepare(`UPDATE queue_items SET status=?, next_retry_at=?, retry_delay_ms=?, retry_backoff_cap_ms=?, error_category=?, error_message=?, updated_at=? WHERE id=?`)
+          .run(willRetry ? 'pending' : 'failed', nextRetryAt, delayMs, backoffCapMs, category, sanitized, now, itemId);
+        appendQueueEvent(itemId, willRetry ? 'retry_scheduled' : 'failed', { attemptCount: current.attempt_count, message: `${category}: ${sanitized}` });
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function retryQueueItem({ id, retryDelayMs = 60000, backoffCapMs = 3600000 }) {
+      const itemId = requireText(id, 'id');
+      if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0) throw new TypeError('Retry delay must be a non-negative integer');
+      if (!Number.isInteger(backoffCapMs) || backoffCapMs < 0) throw new TypeError('Backoff cap must be a non-negative integer');
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM queue_items WHERE id=?').get(itemId);
+        if (!current) throw new Error('Queue item not found');
+        if (current.status !== 'failed') throw new Error('Only failed queue items can be retried manually');
+        const nextRetryAt = new Date(Date.parse(now) + retryDelayMs).toISOString();
+        database.prepare("UPDATE queue_items SET status='pending', next_retry_at=?, retry_delay_ms=?, retry_backoff_cap_ms=?, error_category=NULL, error_message=NULL, updated_at=? WHERE id=?")
+          .run(nextRetryAt, retryDelayMs, backoffCapMs, now, itemId);
+        appendQueueEvent(itemId, 'manual_retry', { message: 'Manual retry requested' });
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getQueueItem(itemId);
+    }
+
+    function recoverStaleProcessingItems() {
+      const now = clock();
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const stale = database.prepare("SELECT id, attempt_count FROM queue_items WHERE status='processing'").all();
+        for (const item of stale) {
+          database.prepare("UPDATE queue_items SET status='pending', next_retry_at=NULL, updated_at=? WHERE id=?").run(now, item.id);
+          appendQueueEvent(item.id, 'stale_recovered', { attemptCount: item.attempt_count, message: 'Recovered after restart; execution outcome unknown' });
+        }
+        database.exec('COMMIT');
+        return stale.length;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+
+    // Single-instance execution lock so Electron and localhost never run workers together.
+    function acquireQueueLock({ ownerId, ttlMs = 300000 }) {
+      const owner = requireText(ownerId, 'ownerId', 128);
+      if (!Number.isInteger(ttlMs) || ttlMs < 1000 || ttlMs > 86400000) throw new TypeError('Lock TTL must be from 1000 to 86400000 ms');
+      const nowMs = Date.parse(clock());
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const row = database.prepare('SELECT value_json FROM app_settings WHERE key=?').get('queue.execution_lock');
+        if (row) {
+          let existing = null;
+          try { existing = JSON.parse(row.value_json); } catch { existing = null; }
+          if (existing && typeof existing.expiresAt === 'number' && existing.expiresAt > nowMs && existing.ownerId !== owner) {
+            database.exec('COMMIT');
+            return null;
+          }
+        }
+        const lock = { ownerId: owner, acquiredAt: new Date(nowMs).toISOString(), expiresAt: nowMs + ttlMs };
+        database.prepare(`INSERT INTO app_settings(key, value_json, updated_at) VALUES ('queue.execution_lock', ?, ?)
+          ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`)
+          .run(JSON.stringify(lock), new Date(nowMs).toISOString());
+        database.exec('COMMIT');
+        return lock;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+
+    function releaseQueueLock({ ownerId }) {
+      const owner = requireText(ownerId, 'ownerId', 128);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const row = database.prepare('SELECT value_json FROM app_settings WHERE key=?').get('queue.execution_lock');
+        let existing = null;
+        try { existing = row ? JSON.parse(row.value_json) : null; } catch { existing = null; }
+        if (!existing || existing.ownerId !== owner) { database.exec('COMMIT'); return false; }
+        database.prepare('DELETE FROM app_settings WHERE key=?').run('queue.execution_lock');
+        database.exec('COMMIT');
+        return true;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+
+    function getQueueLock() {
+      const row = database.prepare('SELECT value_json FROM app_settings WHERE key=?').get('queue.execution_lock');
+      if (!row) return null;
+      try { return JSON.parse(row.value_json); } catch { return null; }
+    }
+
     function setSetting(key, value) {
       const settingKey = requireText(key, 'key', 128);
       const now = clock();
@@ -435,6 +725,11 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       createMediaAsset, getMediaAsset, listMediaAssets, updateMediaAsset, deleteMediaAssets,
       getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts, getDraft,
       listDraftsByStatus, listDraftsBetween, updateDraftStatus, listDraftHistory,
+      getQueueItem, listQueueItems, listQueueEvents, appendQueueEvent, enqueueDraft,
+      cancelQueueItem, setQueueItemStatus, updateQueuePriority, reorderQueueItems,
+      setGlobalQueuePaused, isGlobalQueuePaused, claimNextQueueItem, completeQueueItem,
+      failQueueItem, retryQueueItem, recoverStaleProcessingItems,
+      acquireQueueLock, releaseQueueLock, getQueueLock,
       saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()
     });
