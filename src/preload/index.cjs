@@ -49,6 +49,15 @@ const appApi = Object.freeze({
     delete: (input) => ipcRenderer.invoke('media:delete', input),
     read: (input) => ipcRenderer.invoke('media:read', input)
   }),
+  scheduler: Object.freeze({
+    getCapabilities: () => ipcRenderer.invoke('scheduler:capabilities'),
+    getSettings: () => ipcRenderer.invoke('scheduler:settings-get'),
+    setSettings: (input) => ipcRenderer.invoke('scheduler:settings-set', input),
+    listUpcoming: (input) => ipcRenderer.invoke('scheduler:upcoming', input),
+    scheduleDraft: (input) => ipcRenderer.invoke('scheduler:schedule', input),
+    rescheduleDraft: (input) => ipcRenderer.invoke('scheduler:reschedule', input),
+    cancelDraft: (input) => ipcRenderer.invoke('scheduler:cancel', input)
+  }),
   queue: Object.freeze({
     getCapabilities: () => ipcRenderer.invoke('queue:capabilities'),
     getStatuses: () => ipcRenderer.invoke('queue:statuses'),

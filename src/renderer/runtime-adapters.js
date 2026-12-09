@@ -22,6 +22,15 @@ function unavailableContentApi() {
   return Object.freeze({ getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose persistent content storage.' } }), listListings: unavailable, createListing: unavailable, updateListing: unavailable, deleteListing: unavailable, bulkUpdateListings: unavailable, findDuplicateListing: unavailable, previewContent: unavailable, listTemplates: unavailable, saveTemplate: unavailable, deleteTemplate: unavailable, saveDraft: unavailable, listDrafts: unavailable });
 }
 
+function unavailableSchedulerApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Scheduler requires desktop SQLite.' }) });
+  return Object.freeze({
+    getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose scheduler or queue execution.' } }),
+    getSettings: unavailable, setSettings: unavailable, listUpcoming: unavailable, scheduleDraft: unavailable,
+    rescheduleDraft: unavailable, cancelDraft: unavailable
+  });
+}
+
 function unavailableQueueApi() {
   const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Queue manager requires desktop SQLite.' }) });
   return Object.freeze({
@@ -78,8 +87,16 @@ function createDesktopAdapter(api) {
     content: createContentAdapter(api.content),
     media: createMediaAdapter(api.media),
     approval: createApprovalAdapter(api.approval),
-    queue: createQueueAdapter(api.queue)
+    queue: createQueueAdapter(api.queue),
+    scheduler: createSchedulerAdapter(api.scheduler)
   });
+}
+
+const SCHEDULER_METHODS = Object.freeze(['getCapabilities', 'getSettings', 'setSettings', 'listUpcoming', 'scheduleDraft', 'rescheduleDraft', 'cancelDraft']);
+
+export function createSchedulerAdapter(schedulerApi) {
+  const unavailable = unavailableSchedulerApi();
+  return Object.freeze(Object.fromEntries(SCHEDULER_METHODS.map((method) => [method, typeof schedulerApi?.[method] === 'function' ? (input) => schedulerApi[method](input) : unavailable[method]])));
 }
 
 const QUEUE_METHODS = Object.freeze(['getCapabilities', 'getStatuses', 'list', 'getItem', 'queueDraft', 'cancelItem', 'pauseItem', 'resumeItem', 'setPriority', 'reorder', 'setGlobalPause', 'getGlobalPause', 'setRetryPolicy', 'retryItem', 'recover', 'runOnce']);
@@ -138,7 +155,8 @@ function createWebAdapter(baseUrl) {
     content: unavailableContentApi(),
     media: unavailableMediaApi(),
     approval: unavailableApprovalApi(),
-    queue: unavailableQueueApi()
+    queue: unavailableQueueApi(),
+    scheduler: unavailableSchedulerApi()
   });
 }
 
@@ -179,8 +197,14 @@ export function createAppClient(adapter) {
     content: Object.freeze(Object.fromEntries(['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'].map((method) => [method, (input) => accountCallContent(adapter, method, input)]))),
     media: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'import', 'update', 'delete', 'read'].map((method) => [method, (input) => accountCallMedia(adapter, method, input)]))),
     approval: Object.freeze(Object.fromEntries(['getCapabilities', 'getStatuses', 'getDraft', 'listDraftsByStatus', 'submitForApproval', 'approveDraft', 'rejectDraft', 'resubmitDraft', 'scheduleDraft', 'unscheduleDraft', 'cancelDraft', 'listCalendarEntries', 'rescheduleDraft'].map((method) => [method, (input) => accountCallApproval(adapter, method, input)]))),
-    queue: Object.freeze(Object.fromEntries(QUEUE_METHODS.map((method) => [method, (input) => accountCallQueue(adapter, method, input)])))
+    queue: Object.freeze(Object.fromEntries(QUEUE_METHODS.map((method) => [method, (input) => accountCallQueue(adapter, method, input)]))),
+    scheduler: Object.freeze(Object.fromEntries(SCHEDULER_METHODS.map((method) => [method, (input) => accountCallScheduler(adapter, method, input)])))
   });
+}
+
+async function accountCallScheduler(adapter, method, input) {
+  try { const response = await adapter.scheduler[method](input); if (response && typeof response.ok === 'boolean') return response; return Object.freeze({ ok: true, data: response }); }
+  catch (error) { return normalizeFailure(error); }
 }
 
 async function accountCallQueue(adapter, method, input) {

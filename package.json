@@ -14,7 +14,8 @@
     "check:phase5": "node scripts/check-phase5.cjs",
     "check:phase6": "node scripts/check-phase6.cjs",
     "check:phase7": "node scripts/check-phase7.cjs",
-    "check:phase8": "node scripts/check-phase8.cjs"
+    "check:phase8": "node scripts/check-phase8.cjs",
+    "check:phase9": "node scripts/check-phase9.cjs"
   },
   "keywords": [],
   "author": "",

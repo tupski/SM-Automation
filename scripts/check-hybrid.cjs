@@ -95,11 +95,11 @@ async function main() {
   assert.match(mainSource, /contextIsolation:\s*true/);
   assert.match(mainSource, /sandbox:\s*true/);
   assert.match(mainSource, /Unauthorized IPC sender/);
-  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 40);
+  assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 76);
   assert.doesNotMatch(preload, /send\s*\(|removeAllListeners|invoke\([^'"`]/);
   assert.equal((html.match(/<script\b/gi) || []).length, 1);
   const frontendFiles = fs.readdirSync(path.join(__dirname, '..', 'src', 'renderer'));
-  assert.equal(frontendFiles.filter((file) => /\.(?:js|mjs|cjs)$/.test(file)).sort().join(','), 'app.js,media-library.js,runtime-adapters.js');
+  assert.equal(frontendFiles.filter((file) => /\.(?:js|mjs|cjs)$/.test(file)).sort().join(','), 'app.js,calendar.js,media-library.js,queue-manager.js,runtime-adapters.js,scheduler.js');
   assert.match(app, /import\s+\{\s*createRuntimeAdapter,\s*createAppClient\s*\}\s+from\s+['"]\.\/runtime-adapters\.js['"]/);
   assert.match(html, /type="module"/);
   assert.doesNotMatch(app + adapter, /require\s*\(|from\s*['"]node:|from\s*['"]electron['"]|__dirname|process\./);

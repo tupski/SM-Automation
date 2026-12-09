@@ -9,6 +9,8 @@ const { createDataRepository } = require('../shared/data-repository.cjs');
 const APP_ORIGIN = pathToFileURL(path.join(__dirname, '..', 'renderer', 'index.html')).href;
 const IPC_CHANNELS = Object.freeze({
   getInfo: 'app:get-info', getVersion: 'app:get-version', getHealth: 'app:get-health',
+  getSchedulerCapabilities: 'scheduler:capabilities', getSchedulerSettings: 'scheduler:settings-get', setSchedulerSettings: 'scheduler:settings-set',
+  listUpcomingSchedules: 'scheduler:upcoming', scheduleDraft: 'scheduler:schedule', rescheduleScheduledDraft: 'scheduler:reschedule', cancelScheduledDraft: 'scheduler:cancel',
   getAccountCapabilities: 'accounts:capabilities', listAccounts: 'accounts:list', createAccount: 'accounts:create',
   updateAccount: 'accounts:update', deleteAccount: 'accounts:delete', beginTotpSetup: 'accounts:totp-begin',
   confirmTotpSetup: 'accounts:totp-confirm', verifyTotp: 'accounts:totp-verify',
@@ -61,7 +63,10 @@ function registerIpcHandlers() {
   const approval = createApprovalServices({ repository: dataRepository, available: Boolean(dataRepository) });
   const { createQueueServices, createMockExecutor } = require('../shared/queue-services.cjs');
   const queueExecutor = createMockExecutor();
-  const queue = createQueueServices({ repository: dataRepository, available: Boolean(dataRepository), executor: queueExecutor });
+  const queue = createQueueServices({ repository: dataRepository, available: Boolean(dataRepository), executor: queueExecutor, workerId: 'electron-main-worker' });
+  const { createSchedulerServices } = require('../shared/scheduler-services.cjs');
+  const scheduler = createSchedulerServices({ repository: dataRepository, queue, available: Boolean(dataRepository), executor: queueExecutor, workerId: 'electron-main-worker' });
+  if (dataRepository) scheduler.start();
   const handlers = {
     [IPC_CHANNELS.getInfo]: services.getInfo,
     [IPC_CHANNELS.getVersion]: services.getVersion,
@@ -147,13 +152,20 @@ function registerIpcHandlers() {
     [IPC_CHANNELS.setQueueRetryPolicy]: (input) => queue.setRetryPolicy(input),
     [IPC_CHANNELS.retryQueueItem]: (input) => queue.retryItem(input),
     [IPC_CHANNELS.recoverQueue]: queue.recover,
-    [IPC_CHANNELS.runQueueOnce]: (input) => queue.runOnce(input)
+    [IPC_CHANNELS.runQueueOnce]: (input) => queue.runOnce(input),
+    [IPC_CHANNELS.getSchedulerCapabilities]: scheduler.getCapabilities,
+    [IPC_CHANNELS.getSchedulerSettings]: scheduler.getSettings,
+    [IPC_CHANNELS.setSchedulerSettings]: (input) => scheduler.setSettings(input),
+    [IPC_CHANNELS.listUpcomingSchedules]: (input) => scheduler.listUpcoming(input),
+    [IPC_CHANNELS.scheduleDraft]: (input) => scheduler.scheduleDraft(input),
+    [IPC_CHANNELS.rescheduleScheduledDraft]: (input) => scheduler.rescheduleDraft(input),
+    [IPC_CHANNELS.cancelScheduledDraft]: (input) => scheduler.cancelSchedule(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.getApprovalCapabilities, IPC_CHANNELS.getDraftStatuses, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.getQueueCapabilities, IPC_CHANNELS.getQueueStatuses, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.getGlobalQueuePause].includes(channel);
-      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem].includes(channel);
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.getApprovalCapabilities, IPC_CHANNELS.getDraftStatuses, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.getQueueCapabilities, IPC_CHANNELS.getQueueStatuses, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.getGlobalQueuePause, IPC_CHANNELS.getSchedulerCapabilities, IPC_CHANNELS.getSchedulerSettings, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
+      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
       if (noPayload ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });

@@ -345,6 +345,73 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
     function listDraftsBetween(fromIso, toIso) {
       return database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE scheduled_at IS NOT NULL AND scheduled_at >= ? AND scheduled_at < ? ORDER BY scheduled_at, id`).all(fromIso, toIso);
     }
+    function listDueScheduledDrafts(nowIso, limit = 10) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError('Due schedule limit must be from 1 to 100');
+      return database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE status='scheduled' AND scheduled_at IS NOT NULL AND scheduled_at <= ? ORDER BY scheduled_at, id LIMIT ?`).all(requireText(nowIso, 'nowIso', 40), limit).map(decodeDraft);
+    }
+    function listUpcomingScheduled(nowIso, limit = 100) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new TypeError('Upcoming schedule limit must be from 1 to 500');
+      const rows = database.prepare(`SELECT d.id, d.platform, d.account_id, d.status, d.scheduled_at, d.updated_at, d.body, q.id AS queue_item_id, q.status AS queue_status, q.error_category, q.error_message FROM content_drafts d LEFT JOIN queue_items q ON q.draft_id=d.id AND q.status IN ('pending','processing','paused','failed') WHERE d.status='scheduled' AND d.scheduled_at IS NOT NULL AND d.scheduled_at >= ? ORDER BY d.scheduled_at, d.id LIMIT ?`).all(requireText(nowIso, 'nowIso', 40), limit);
+      const zones = getSetting('scheduler.time_zones') || {};
+      return rows.map((row) => ({ ...row, time_zone: zones[row.id]?.timeZone || 'UTC' }));
+    }
+    function updateScheduleTimeZone(draftId, scheduledAt, timeZone) {
+      const schedules = getSetting('scheduler.time_zones') || {};
+      schedules[requireText(draftId, 'draftId')] = { scheduledAt: requireText(scheduledAt, 'scheduledAt', 40), timeZone: requireText(timeZone, 'timeZone', 128) };
+      setSetting('scheduler.time_zones', schedules);
+    }
+    function scheduleApprovedDraft({ id, scheduledAt, timeZone }) {
+      const draftId = requireText(id, 'id');
+      const instant = requireText(scheduledAt, 'scheduledAt', 40);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const draft = getDraft(draftId);
+        if (!draft) throw new Error('Draft not found');
+        if (draft.status !== 'approved') throw new Error('Only approved drafts can be scheduled');
+        const updated = recordDraftStatusChange({ draftId, current: draft, toStatus: 'scheduled', scheduledAt: instant });
+        updateScheduleTimeZone(draftId, instant, timeZone);
+        database.exec('COMMIT');
+        return updated;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+    function rescheduleDraftAndQueue({ id, scheduledAt, timeZone }) {
+      const draftId = requireText(id, 'id');
+      const instant = requireText(scheduledAt, 'scheduledAt', 40);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const draft = getDraft(draftId);
+        if (!draft || draft.status !== 'scheduled') throw new Error('Only scheduled drafts can be rescheduled');
+        const updated = recordDraftStatusChange({ draftId, current: draft, toStatus: 'scheduled', scheduledAt: instant });
+        database.prepare("UPDATE queue_items SET scheduled_at=?, ready_at=?, updated_at=? WHERE draft_id=? AND status IN ('pending','paused')").run(instant, instant, clock(), draftId);
+        updateScheduleTimeZone(draftId, instant, timeZone);
+        database.exec('COMMIT');
+        return updated;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+    function cancelScheduleAndQueue(id) {
+      const draftId = requireText(id, 'id');
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const draft = getDraft(draftId);
+        if (!draft || draft.status !== 'scheduled') throw new Error('Only scheduled drafts can be cancelled');
+        const active = database.prepare("SELECT id, status FROM queue_items WHERE draft_id=? AND status IN ('pending','paused','processing') ORDER BY created_at DESC LIMIT 1").get(draftId);
+        if (active?.status === 'processing') throw new Error('Scheduled queue item is already executing and cannot be cancelled');
+        if (active) {
+          database.prepare("UPDATE queue_items SET status='cancelled', next_retry_at=NULL, updated_at=? WHERE id=?").run(clock(), active.id);
+          appendQueueEvent(active.id, 'cancelled', { message: 'Schedule cancelled by user' });
+        }
+        const updated = recordDraftStatusChange({ draftId, current: draft, toStatus: 'cancelled', scheduledAt: null });
+        database.exec('COMMIT');
+        return updated;
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+    }
+    function recordDraftStatusChange({ draftId, current, toStatus, scheduledAt }) {
+      const now = clock();
+      database.prepare('UPDATE content_drafts SET status=?, rejection_notes=NULL, scheduled_at=?, updated_at=? WHERE id=?').run(toStatus, scheduledAt, now, draftId);
+      database.prepare('INSERT INTO content_status_history(id, draft_id, from_status, to_status, notes, actor, created_at) VALUES (?, ?, ?, ?, NULL, ?, ?)')
+        .run(randomUUID(), draftId, current.status, toStatus, 'scheduler', now);
+      return getDraft(draftId);
+    }
     function updateDraftStatus({ id, fromStatus, toStatus, notes = null, actor = 'user', scheduledAt = undefined }) {
       const draftId = requireText(id, 'id');
       const now = clock();
@@ -522,9 +589,10 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
         const candidates = database.prepare(`
           SELECT id FROM queue_items
           WHERE status='pending'
+            AND (scheduled_at IS NULL OR scheduled_at <= ?)
             AND (ready_at IS NULL OR ready_at <= ?)
             AND (next_retry_at IS NULL OR next_retry_at <= ?)
-          ORDER BY priority DESC, sort_order, created_at, id LIMIT 1`).all(now, now);
+          ORDER BY priority DESC, sort_order, created_at, id LIMIT 1`).all(now, now, now);
         if (!candidates.length) { database.exec('COMMIT'); return null; }
         const claimed = database.prepare(`UPDATE queue_items SET status='processing', updated_at=?, attempt_count=attempt_count+1 WHERE id=? AND status='pending'`).run(now, candidates[0].id);
         if (!Number(claimed.changes)) { database.exec('ROLLBACK'); return null; }
@@ -719,12 +787,13 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
     return Object.freeze({
       schemaVersion: schema.version,
       createAccount, getAccount, updateAccount, deleteAccount, listAccounts, getProfile,
+      listDueScheduledDrafts, listUpcomingScheduled, updateScheduleTimeZone, scheduleApprovedDraft, rescheduleDraftAndQueue, cancelScheduleAndQueue,
       createProxy, getProxy, listProxies, updateProxy, deleteProxy, setProxyCredential, getProxyCredential,
       assignProxy, getAccountProxyAssignment, listProxyAssignments, updateProxyStatus, recordProxyCheck, listProxyHistory,
       createListing, getListing, updateListing, deleteListing, listListings, bulkUpdateListings, findDuplicateListing,
       createMediaAsset, getMediaAsset, listMediaAssets, updateMediaAsset, deleteMediaAssets,
       getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts, getDraft,
-      listDraftsByStatus, listDraftsBetween, updateDraftStatus, listDraftHistory,
+      listDraftsByStatus, listDraftsBetween, listDueScheduledDrafts, listUpcomingScheduled, updateDraftStatus, updateScheduleTimeZone, scheduleApprovedDraft, rescheduleDraftAndQueue, cancelScheduleAndQueue, listDraftHistory,
       getQueueItem, listQueueItems, listQueueEvents, appendQueueEvent, enqueueDraft,
       cancelQueueItem, setQueueItemStatus, updateQueuePriority, reorderQueueItems,
       setGlobalQueuePaused, isGlobalQueuePaused, claimNextQueueItem, completeQueueItem,

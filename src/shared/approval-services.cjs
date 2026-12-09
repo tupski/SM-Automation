@@ -134,7 +134,19 @@ function createApprovalServices({ repository, available = Boolean(repository), r
     approveDraft: async (input) => attempt(() => changeStatus({ id: input?.id, toStatus: 'approved', actor: input?.actor })),
     rejectDraft: async (input) => attempt(() => changeStatus({ id: input?.id, toStatus: 'rejected', notes: input?.notes, actor: input?.actor })),
     resubmitDraft: async (input) => attempt(() => changeStatus({ id: input?.id, toStatus: 'draft', actor: input?.actor })),
-    scheduleDraft: async (input) => attempt(() => changeStatus({ id: input?.id, toStatus: 'scheduled', scheduledAt: input?.scheduledAt, actor: input?.actor })),
+    scheduleDraft: async (input) => attempt(() => {
+      requireContent();
+      const scheduledAt = requireValidSchedule(input?.scheduledAt);
+      const existing = repository.getDraft(input?.id);
+      if (!existing) throw new Error('Draft not found');
+      if (existing.status === 'approved' && typeof repository.scheduleApprovedDraft === 'function') {
+        assertMediaRefsIntact(repository, existing);
+        const settings = repository.getSetting('scheduler.time_zones') || {};
+        const timeZone = input?.timeZone || settings.defaultTimeZone || 'UTC';
+        return repository.scheduleApprovedDraft({ id: existing.id, scheduledAt, timeZone });
+      }
+      return changeStatus({ id: input?.id, toStatus: 'scheduled', scheduledAt, actor: input?.actor });
+    }),
     unscheduleDraft: async (input) => attempt(() => {
       requireContent();
       const existing = repository.getDraft(input?.id);
@@ -173,6 +185,11 @@ function createApprovalServices({ repository, available = Boolean(repository), r
       if (!existing) throw new Error('Draft not found');
       if (existing.status !== 'scheduled') throw new Error('Only scheduled drafts can be rescheduled');
       assertMediaRefsIntact(repository, existing);
+      if (typeof repository.rescheduleDraftAndQueue === 'function') {
+        const settings = repository.getSetting('scheduler.time_zones') || {};
+        const timeZone = input?.timeZone || settings[existing.id]?.timeZone || 'UTC';
+        return repository.rescheduleDraftAndQueue({ id: existing.id, scheduledAt, timeZone });
+      }
       return repository.updateDraftStatus({
         id: existing.id, fromStatus: existing.status, toStatus: 'scheduled',
         notes: null, actor: input?.actor || 'user', scheduledAt

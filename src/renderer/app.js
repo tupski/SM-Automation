@@ -2,6 +2,7 @@ import { createRuntimeAdapter, createAppClient } from './runtime-adapters.js';
 import { renderMediaLibrary } from './media-library.js';
 import { renderCalendar } from './calendar.js';
 import { renderQueueManager } from './queue-manager.js';
+import { renderScheduler } from './scheduler.js';
 
 const content = document.getElementById('page-content');
 const runtimeLabel = document.getElementById('runtime-label');
@@ -10,8 +11,8 @@ const navLinks = [...document.querySelectorAll('[data-page]')];
 const pages = Object.freeze({
   dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: true },
   'content-manager': { title: 'Content manager', ready: true }, 'media-library': { title: 'Media library', ready: true },
-  calendar: { title: 'Content calendar', ready: true }, 'queue-manager': { title: 'Queue manager', ready: true },
-  'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: false }
+  calendar: { title: 'Content calendar', ready: true }, 'queue-manager': { title: 'Queue manager', ready: true }, scheduler: { title: 'Scheduler', ready: true },
+  'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: true }
 });
 
 function currentPage() { return location.hash.slice(1) || 'dashboard'; }
@@ -32,6 +33,8 @@ function renderPage() {
   else if (key === 'media-library') void renderMediaLibrary({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
   else if (key === 'calendar') void renderCalendar({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
   else if (key === 'queue-manager') void renderQueueManager({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
+  else if (key === 'scheduler') void renderScheduler({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
+  else if (key === 'settings') void renderSettings();
   else content.innerHTML = page.ready ? `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL WORKSPACE</p><h1 id="page-title">A clear starting point.</h1><p class="intro-copy">Shared desktop and browser shell is ready. Account metadata and local TOTP are available in desktop runtime when storage capabilities are present.</p></section>
     <section class="release-panel" aria-labelledby="release-title"><div class="release-heading"><div><p class="section-kicker">CURRENT FOUNDATION</p><h2 id="release-title">Hybrid application shell</h2></div><span id="runtime-state" class="release-state"><span class="status-dot" aria-hidden="true"></span>Checking runtime</span></div>
@@ -53,6 +56,27 @@ function setFeedback(element, message, error = false) {
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+async function renderSettings() {
+  content.innerHTML = `<section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL OPERATIONS</p><h1 id="page-title">Settings</h1><p class="intro-copy">Electron main owns scheduler runtime. UTC instants persist; selected IANA time zone controls display and DST checks.</p></section><section class="release-panel content-panel" aria-labelledby="scheduler-settings-title"><div class="release-heading"><div><p class="section-kicker">SCHEDULER</p><h2 id="scheduler-settings-title">Execution settings</h2></div></div><p id="scheduler-capability" class="account-note" role="status">Loading scheduler…</p><p id="scheduler-feedback" class="account-feedback" role="status" aria-live="polite"></p><form id="scheduler-form"><label for="scheduler-enabled">Scheduler state</label><select id="scheduler-enabled" name="enabled"><option value="true">Enabled</option><option value="false">Paused</option></select><label for="scheduler-interval">Check interval (ms)</label><input id="scheduler-interval" name="intervalMs" type="number" min="250" max="60000" step="250" required><label for="scheduler-zone">Display time zone (IANA)</label><input id="scheduler-zone" name="timeZone" required maxlength="128" autocomplete="off" aria-describedby="scheduler-zone-help"><p id="scheduler-zone-help" class="release-copy">Example: Asia/Jakarta, America/New_York. Concurrency fixed at one worker.</p><div class="dialog-actions"><button class="primary-button" type="submit">Save settings</button></div></form></section>`;
+  const client = createAppClient(createRuntimeAdapter(window));
+  const capability = await client.scheduler.getCapabilities();
+  const status = document.getElementById('scheduler-capability');
+  const feedback = document.getElementById('scheduler-feedback');
+  if (!capability.ok || !capability.data.available) { setFeedback(status, capability.data?.reason || capability.error?.message || 'Scheduler unavailable.', true); return; }
+  const settings = capability.data.settings;
+  document.getElementById('scheduler-enabled').value = String(settings.enabled);
+  document.getElementById('scheduler-interval').value = String(settings.intervalMs);
+  document.getElementById('scheduler-zone').value = settings.timeZone;
+  setFeedback(status, `Scheduler ${capability.data.running ? 'running' : 'stopped'}; last tick ${capability.data.lastTickAt || 'not yet recorded'}.${capability.data.lastError ? ` Error: ${capability.data.lastError}` : ''}`, Boolean(capability.data.lastError));
+  document.getElementById('scheduler-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!event.currentTarget.reportValidity()) return;
+    const result = await client.scheduler.setSettings({ enabled: document.getElementById('scheduler-enabled').value === 'true', intervalMs: Number(document.getElementById('scheduler-interval').value), timeZone: document.getElementById('scheduler-zone').value.trim(), concurrency: 1 });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    setFeedback(feedback, 'Scheduler settings saved.');
+  });
 }
 
 async function renderAccounts() {
