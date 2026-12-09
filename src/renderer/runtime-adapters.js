@@ -22,6 +22,16 @@ function unavailableContentApi() {
   return Object.freeze({ getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose persistent content storage.' } }), listListings: unavailable, createListing: unavailable, updateListing: unavailable, deleteListing: unavailable, bulkUpdateListings: unavailable, findDuplicateListing: unavailable, previewContent: unavailable, listTemplates: unavailable, saveTemplate: unavailable, deleteTemplate: unavailable, saveDraft: unavailable, listDrafts: unavailable });
 }
 
+function unavailableApprovalApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Approval workflow requires desktop SQLite and OS-backed encryption.' }) });
+  return Object.freeze({
+    getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose persistent approval storage.' } }),
+    getStatuses: unavailable, getDraft: unavailable, listDraftsByStatus: unavailable, submitForApproval: unavailable,
+    approveDraft: unavailable, rejectDraft: unavailable, resubmitDraft: unavailable, scheduleDraft: unavailable,
+    unscheduleDraft: unavailable, cancelDraft: unavailable, listCalendarEntries: unavailable, rescheduleDraft: unavailable
+  });
+}
+
 function unavailableProxiesApi() {
   const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Operasi proxy memerlukan aplikasi desktop dengan SQLite dan enkripsi OS.' }) });
   return Object.freeze({
@@ -55,7 +65,8 @@ function createDesktopAdapter(api) {
     accounts,
     proxies: createProxyAdapter(api.proxies),
     content: createContentAdapter(api.content),
-    media: createMediaAdapter(api.media)
+    media: createMediaAdapter(api.media),
+    approval: createApprovalAdapter(api.approval)
   });
 }
 
@@ -69,6 +80,12 @@ function createMediaAdapter(mediaApi) {
   const unavailable = unavailableMediaApi();
   const methods = ['getCapabilities', 'list', 'import', 'update', 'delete', 'read'];
   return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof mediaApi?.[method] === 'function' ? (input) => mediaApi[method](input) : unavailable[method]])));
+}
+
+function createApprovalAdapter(approvalApi) {
+  const unavailable = unavailableApprovalApi();
+  const methods = ['getCapabilities', 'getStatuses', 'getDraft', 'listDraftsByStatus', 'submitForApproval', 'approveDraft', 'rejectDraft', 'resubmitDraft', 'scheduleDraft', 'unscheduleDraft', 'cancelDraft', 'listCalendarEntries', 'rescheduleDraft'];
+  return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof approvalApi?.[method] === 'function' ? (input) => approvalApi[method](input) : unavailable[method]])));
 }
 
 function createProxyAdapter(proxyApi) {
@@ -100,7 +117,8 @@ function createWebAdapter(baseUrl) {
     accounts: unavailableAccountsApi(),
     proxies: unavailableProxiesApi(),
     content: unavailableContentApi(),
-    media: unavailableMediaApi()
+    media: unavailableMediaApi(),
+    approval: unavailableApprovalApi()
   });
 }
 
@@ -139,12 +157,18 @@ export function createAppClient(adapter) {
     }),
     proxies: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'].map((method) => [method, (input) => accountCallProxy(adapter, method, input)]))),
     content: Object.freeze(Object.fromEntries(['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'].map((method) => [method, (input) => accountCallContent(adapter, method, input)]))),
-    media: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'import', 'update', 'delete', 'read'].map((method) => [method, (input) => accountCallMedia(adapter, method, input)])))
+    media: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'import', 'update', 'delete', 'read'].map((method) => [method, (input) => accountCallMedia(adapter, method, input)]))),
+    approval: Object.freeze(Object.fromEntries(['getCapabilities', 'getStatuses', 'getDraft', 'listDraftsByStatus', 'submitForApproval', 'approveDraft', 'rejectDraft', 'resubmitDraft', 'scheduleDraft', 'unscheduleDraft', 'cancelDraft', 'listCalendarEntries', 'rescheduleDraft'].map((method) => [method, (input) => accountCallApproval(adapter, method, input)])))
   });
 }
 
 async function accountCallMedia(adapter, method, input) {
   try { const response = await adapter.media[method](input); if (response && typeof response.ok === 'boolean') return response; return Object.freeze({ ok: true, data: response }); }
+  catch (error) { return normalizeFailure(error); }
+}
+
+async function accountCallApproval(adapter, method, input) {
+  try { const response = await adapter.approval[method](input); if (response && typeof response.ok === 'boolean') return response; return Object.freeze({ ok: true, data: response }); }
   catch (error) { return normalizeFailure(error); }
 }
 

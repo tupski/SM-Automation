@@ -48,6 +48,21 @@ const appApi = Object.freeze({
     update: (input) => ipcRenderer.invoke('media:update', input),
     delete: (input) => ipcRenderer.invoke('media:delete', input),
     read: (input) => ipcRenderer.invoke('media:read', input)
+  }),
+  approval: Object.freeze({
+    getCapabilities: () => ipcRenderer.invoke('approval:capabilities'),
+    getStatuses: () => ipcRenderer.invoke('approval:statuses'),
+    getDraft: (input) => ipcRenderer.invoke('approval:draft-get', input),
+    listDraftsByStatus: (input) => ipcRenderer.invoke('approval:drafts-by-status', input),
+    submitForApproval: (input) => ipcRenderer.invoke('approval:submit', input),
+    approveDraft: (input) => ipcRenderer.invoke('approval:approve', input),
+    rejectDraft: (input) => ipcRenderer.invoke('approval:reject', input),
+    resubmitDraft: (input) => ipcRenderer.invoke('approval:resubmit', input),
+    scheduleDraft: (input) => ipcRenderer.invoke('approval:schedule', input),
+    unscheduleDraft: (input) => ipcRenderer.invoke('approval:unschedule', input),
+    cancelDraft: (input) => ipcRenderer.invoke('approval:cancel', input),
+    listCalendarEntries: (input) => ipcRenderer.invoke('calendar:entries', input),
+    rescheduleDraft: (input) => ipcRenderer.invoke('calendar:reschedule', input)
   })
 });
 

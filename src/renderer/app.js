@@ -1,5 +1,6 @@
 import { createRuntimeAdapter, createAppClient } from './runtime-adapters.js';
 import { renderMediaLibrary } from './media-library.js';
+import { renderCalendar } from './calendar.js';
 
 const content = document.getElementById('page-content');
 const runtimeLabel = document.getElementById('runtime-label');
@@ -8,7 +9,7 @@ const navLinks = [...document.querySelectorAll('[data-page]')];
 const pages = Object.freeze({
   dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: true },
   'content-manager': { title: 'Content manager', ready: true }, 'media-library': { title: 'Media library', ready: true },
-  calendar: { title: 'Content calendar', ready: false }, 'queue-manager': { title: 'Queue manager', ready: false },
+  calendar: { title: 'Content calendar', ready: true }, 'queue-manager': { title: 'Queue manager', ready: false },
   'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: false }
 });
 
@@ -28,6 +29,7 @@ function renderPage() {
   else if (key === 'proxies') renderProxies();
   else if (key === 'content-manager') renderContentManager();
   else if (key === 'media-library') void renderMediaLibrary({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
+  else if (key === 'calendar') void renderCalendar({ content, client: createAppClient(createRuntimeAdapter(window)), escapeHtml, setFeedback });
   else content.innerHTML = page.ready ? `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL WORKSPACE</p><h1 id="page-title">A clear starting point.</h1><p class="intro-copy">Shared desktop and browser shell is ready. Account metadata and local TOTP are available in desktop runtime when storage capabilities are present.</p></section>
     <section class="release-panel" aria-labelledby="release-title"><div class="release-heading"><div><p class="section-kicker">CURRENT FOUNDATION</p><h2 id="release-title">Hybrid application shell</h2></div><span id="runtime-state" class="release-state"><span class="status-dot" aria-hidden="true"></span>Checking runtime</span></div>

@@ -20,7 +20,11 @@ const IPC_CHANNELS = Object.freeze({
   updateListing: 'listings:update', deleteListing: 'listings:delete', bulkUpdateListings: 'listings:bulk-update',
   findDuplicateListing: 'listings:duplicate', listTemplates: 'templates:list', saveTemplate: 'templates:save',
   deleteTemplate: 'templates:delete', previewContent: 'content:preview', saveContentDraft: 'content:draft-save', listContentDrafts: 'content:drafts-list',
-  getMediaCapabilities: 'media:capabilities', listMedia: 'media:list', importMedia: 'media:import', updateMedia: 'media:update', deleteMedia: 'media:delete', readMedia: 'media:read'
+  getMediaCapabilities: 'media:capabilities', listMedia: 'media:list', importMedia: 'media:import', updateMedia: 'media:update', deleteMedia: 'media:delete', readMedia: 'media:read',
+  getApprovalCapabilities: 'approval:capabilities', getDraftStatuses: 'approval:statuses', getDraft: 'approval:draft-get',
+  listDraftsByStatus: 'approval:drafts-by-status', submitForApproval: 'approval:submit', approveDraft: 'approval:approve',
+  rejectDraft: 'approval:reject', resubmitDraft: 'approval:resubmit', scheduleDraft: 'approval:schedule',
+  unscheduleDraft: 'approval:unschedule', cancelDraft: 'approval:cancel', listCalendarEntries: 'calendar:entries', rescheduleDraft: 'calendar:reschedule'
 });
 let dataRepository = null;
 let mediaStorage = null;
@@ -49,6 +53,8 @@ function registerIpcHandlers() {
   const proxies = createProxyServices({ repository: dataRepository, secureStorageAvailable });
   const { createMediaServices, MAX_MEDIA_BYTES } = require('../shared/media-services.cjs');
   const media = createMediaServices({ repository: dataRepository, storage: mediaStorage, available: Boolean(dataRepository && mediaStorage) });
+  const { createApprovalServices } = require('../shared/approval-services.cjs');
+  const approval = createApprovalServices({ repository: dataRepository, available: Boolean(dataRepository) });
   const handlers = {
     [IPC_CHANNELS.getInfo]: services.getInfo,
     [IPC_CHANNELS.getVersion]: services.getVersion,
@@ -105,13 +111,26 @@ function registerIpcHandlers() {
     },
     [IPC_CHANNELS.updateMedia]: (input) => media.update(input),
     [IPC_CHANNELS.deleteMedia]: (input) => media.delete(input),
-    [IPC_CHANNELS.readMedia]: (input) => media.read(input)
+    [IPC_CHANNELS.readMedia]: (input) => media.read(input),
+    [IPC_CHANNELS.getApprovalCapabilities]: approval.getApprovalCapabilities,
+    [IPC_CHANNELS.getDraftStatuses]: approval.getDraftStatuses,
+    [IPC_CHANNELS.getDraft]: (input) => approval.getDraft(input),
+    [IPC_CHANNELS.listDraftsByStatus]: (input) => approval.listDraftsByStatus(input),
+    [IPC_CHANNELS.submitForApproval]: (input) => approval.submitForApproval(input),
+    [IPC_CHANNELS.approveDraft]: (input) => approval.approveDraft(input),
+    [IPC_CHANNELS.rejectDraft]: (input) => approval.rejectDraft(input),
+    [IPC_CHANNELS.resubmitDraft]: (input) => approval.resubmitDraft(input),
+    [IPC_CHANNELS.scheduleDraft]: (input) => approval.scheduleDraft(input),
+    [IPC_CHANNELS.unscheduleDraft]: (input) => approval.unscheduleDraft(input),
+    [IPC_CHANNELS.cancelDraft]: (input) => approval.cancelDraft(input),
+    [IPC_CHANNELS.listCalendarEntries]: (input) => approval.listCalendarEntries(input),
+    [IPC_CHANNELS.rescheduleDraft]: (input) => approval.rescheduleDraft(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia].includes(channel);
-      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent].includes(channel);
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.getApprovalCapabilities, IPC_CHANNELS.getDraftStatuses, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries].includes(channel);
+      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries].includes(channel);
       if (noPayload ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });

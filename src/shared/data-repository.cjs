@@ -215,7 +215,7 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
 
     const listingColumns = 'id, category, title, price, location, description, media_refs_json, fields_json, created_at, updated_at';
     const templateColumns = 'id, name, platform, category, body, created_at, updated_at';
-    const draftColumns = 'id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, created_at, updated_at';
+    const draftColumns = 'id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, status, rejection_notes, scheduled_at, account_id, created_at, updated_at';
 
     function decodeListing(row) {
       return row ? { ...row, mediaRefs: JSON.parse(row.media_refs_json), fields: JSON.parse(row.fields_json) } : null;
@@ -303,6 +303,9 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return getTemplate(id);
     }
     function deleteTemplate(id) { return Number(database.prepare('DELETE FROM content_templates WHERE id=?').run(requireText(id, 'id')).changes) > 0; }
+    function getDraft(id) {
+      return decodeDraft(database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE id=?`).get(requireText(id, 'id')));
+    }
     function saveDraft(input) {
       if (!input || !PLATFORMS.has(input.platform)) throw new TypeError('Unsupported platform');
       const id = input.id === undefined ? randomUUID() : requireText(input.id, 'id');
@@ -318,15 +321,51 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       const mediaRefs = JSON.stringify(refs);
       const body = requireText(input.body, 'body', 10000);
       const missing = Array.isArray(input.missingVariables) ? input.missingVariables.slice(0, 100) : [];
-      const existing = database.prepare(`SELECT id FROM content_drafts WHERE id=?`).get(id);
+      const existing = database.prepare(`SELECT id, status, body AS existing_body, listing_id AS existing_listing FROM content_drafts WHERE id=?`).get(id);
       const now = clock();
-      if (existing) database.prepare('UPDATE content_drafts SET listing_id=?, template_id=?, platform=?, body=?, missing_variables_json=?, media_refs_json=?, updated_at=? WHERE id=?').run(listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, now, id);
-      else database.prepare('INSERT INTO content_drafts(id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, now, now);
-      return decodeDraft(database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE id=?`).get(id));
+      if (existing) {
+        const mutable = ['draft', 'rejected'].includes(existing.status);
+        if (!mutable) throw new Error(`Draft in status ${existing.status} cannot be edited; only draft or rejected drafts may change`);
+        database.prepare('UPDATE content_drafts SET listing_id=?, template_id=?, platform=?, body=?, missing_variables_json=?, media_refs_json=?, status=?, rejection_notes=?, updated_at=? WHERE id=?')
+          .run(existing.existing_listing === listingId ? listingId : listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, existing.status === 'rejected' ? 'draft' : existing.status, null, now, id);
+      } else {
+        database.prepare('INSERT INTO content_drafts(id, listing_id, template_id, platform, body, missing_variables_json, media_refs_json, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), mediaRefs, 'draft', now, now);
+      }
+      return getDraft(id);
     }
     function listDrafts(listingId) {
       const rows = listingId ? database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE listing_id=? ORDER BY updated_at DESC`).all(requireText(listingId, 'listingId')) : database.prepare(`SELECT ${draftColumns} FROM content_drafts ORDER BY updated_at DESC LIMIT 500`).all();
       return rows.map(decodeDraft);
+    }
+    function listDraftsByStatus(statuses) {
+      if (!Array.isArray(statuses) || !statuses.length || statuses.some((status) => typeof status !== 'string')) throw new TypeError('Status filter must be an array of strings');
+      const unique = [...new Set(statuses)];
+      return database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE status IN (${unique.map(() => '?').join(', ')}) ORDER BY updated_at DESC LIMIT 500`).all(...unique);
+    }
+    function listDraftsBetween(fromIso, toIso) {
+      return database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE scheduled_at IS NOT NULL AND scheduled_at >= ? AND scheduled_at < ? ORDER BY scheduled_at, id`).all(fromIso, toIso);
+    }
+    function updateDraftStatus({ id, fromStatus, toStatus, notes = null, actor = 'user', scheduledAt = undefined }) {
+      const draftId = requireText(id, 'id');
+      const now = clock();
+      const assignments = ['status=?', 'rejection_notes=?', 'updated_at=?'];
+      const values = [toStatus, notes, now];
+      if (scheduledAt !== undefined) { assignments.push('scheduled_at=?'); values.push(scheduledAt === null ? null : requireText(scheduledAt, 'scheduledAt', 40)); }
+      values.push(draftId);
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const current = database.prepare('SELECT status FROM content_drafts WHERE id=?').get(draftId);
+        if (!current) throw new Error('Draft not found');
+        if (fromStatus !== null && current.status !== fromStatus) throw new Error(`Draft status changed concurrently; expected ${fromStatus} but found ${current.status}`);
+        database.prepare(`UPDATE content_drafts SET ${assignments.join(', ')} WHERE id=?`).run(...values);
+        database.prepare('INSERT INTO content_status_history(id, draft_id, from_status, to_status, notes, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(randomUUID(), draftId, current.status, toStatus, notes, requireText(actor, 'actor', 128), now);
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return getDraft(draftId);
+    }
+    function listDraftHistory(draftId) {
+      return database.prepare('SELECT id, draft_id, from_status, to_status, notes, actor, created_at FROM content_status_history WHERE draft_id=? ORDER BY created_at, id').all(requireText(draftId, 'draftId'));
     }
 
     function setSetting(key, value) {
@@ -394,7 +433,8 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       assignProxy, getAccountProxyAssignment, listProxyAssignments, updateProxyStatus, recordProxyCheck, listProxyHistory,
       createListing, getListing, updateListing, deleteListing, listListings, bulkUpdateListings, findDuplicateListing,
       createMediaAsset, getMediaAsset, listMediaAssets, updateMediaAsset, deleteMediaAssets,
-      getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts,
+      getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts, getDraft,
+      listDraftsByStatus, listDraftsBetween, updateDraftStatus, listDraftHistory,
       saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()
     });

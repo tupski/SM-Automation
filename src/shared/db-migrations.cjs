@@ -156,6 +156,29 @@ const MIGRATIONS = Object.freeze([
         SELECT media_refs_json FROM listings WHERE listings.id = content_drafts.listing_id
       );
     `
+  }),
+  Object.freeze({
+    version: 6,
+    name: 'phase7-approval-workflow-and-calendar',
+    sql: `
+      ALTER TABLE content_drafts ADD COLUMN status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'pending_approval', 'approved', 'rejected', 'scheduled', 'published', 'failed', 'cancelled'));
+      ALTER TABLE content_drafts ADD COLUMN rejection_notes TEXT;
+      ALTER TABLE content_drafts ADD COLUMN scheduled_at TEXT;
+      ALTER TABLE content_drafts ADD COLUMN account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL;
+      CREATE TABLE content_status_history (
+        id TEXT PRIMARY KEY,
+        draft_id TEXT NOT NULL REFERENCES content_drafts(id) ON DELETE CASCADE,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        notes TEXT,
+        actor TEXT NOT NULL DEFAULT 'user',
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX content_status_history_draft_idx ON content_status_history(draft_id, created_at);
+      CREATE INDEX content_drafts_status_idx ON content_drafts(status, updated_at);
+      CREATE INDEX content_drafts_schedule_idx ON content_drafts(scheduled_at);
+    `
   })
 ]);
 
