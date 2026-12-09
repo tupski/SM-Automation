@@ -88,8 +88,24 @@ function createDesktopAdapter(api) {
     media: createMediaAdapter(api.media),
     approval: createApprovalAdapter(api.approval),
     queue: createQueueAdapter(api.queue),
-    scheduler: createSchedulerAdapter(api.scheduler)
+    scheduler: createSchedulerAdapter(api.scheduler),
+    platforms: createPlatformAdapter(api.platforms)
   });
+}
+
+const PLATFORM_METHODS = Object.freeze(['getCapabilities', 'validateDraft', 'getStatus']);
+
+function unavailablePlatformsApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Platform adapters require desktop SQLite.' }) });
+  return Object.freeze({
+    getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, executionMode: 'unavailable', platforms: {} } }),
+    validateDraft: unavailable, getStatus: unavailable
+  });
+}
+
+export function createPlatformAdapter(platformApi) {
+  const unavailable = unavailablePlatformsApi();
+  return Object.freeze(Object.fromEntries(PLATFORM_METHODS.map((method) => [method, typeof platformApi?.[method] === 'function' ? (input) => platformApi[method](input) : unavailable[method]])));
 }
 
 const SCHEDULER_METHODS = Object.freeze(['getCapabilities', 'getSettings', 'setSettings', 'listUpcoming', 'scheduleDraft', 'rescheduleDraft', 'cancelDraft']);
@@ -156,7 +172,8 @@ function createWebAdapter(baseUrl) {
     media: unavailableMediaApi(),
     approval: unavailableApprovalApi(),
     queue: unavailableQueueApi(),
-    scheduler: unavailableSchedulerApi()
+    scheduler: unavailableSchedulerApi(),
+    platforms: unavailablePlatformsApi()
   });
 }
 
@@ -198,8 +215,14 @@ export function createAppClient(adapter) {
     media: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'import', 'update', 'delete', 'read'].map((method) => [method, (input) => accountCallMedia(adapter, method, input)]))),
     approval: Object.freeze(Object.fromEntries(['getCapabilities', 'getStatuses', 'getDraft', 'listDraftsByStatus', 'submitForApproval', 'approveDraft', 'rejectDraft', 'resubmitDraft', 'scheduleDraft', 'unscheduleDraft', 'cancelDraft', 'listCalendarEntries', 'rescheduleDraft'].map((method) => [method, (input) => accountCallApproval(adapter, method, input)]))),
     queue: Object.freeze(Object.fromEntries(QUEUE_METHODS.map((method) => [method, (input) => accountCallQueue(adapter, method, input)]))),
-    scheduler: Object.freeze(Object.fromEntries(SCHEDULER_METHODS.map((method) => [method, (input) => accountCallScheduler(adapter, method, input)])))
+    scheduler: Object.freeze(Object.fromEntries(SCHEDULER_METHODS.map((method) => [method, (input) => accountCallScheduler(adapter, method, input)]))),
+    platforms: Object.freeze(Object.fromEntries(PLATFORM_METHODS.map((method) => [method, (input) => accountCallPlatforms(adapter, method, input)])))
   });
+}
+
+async function accountCallPlatforms(adapter, method, input) {
+  try { const response = await adapter.platforms[method](input); if (response && typeof response.ok === 'boolean') return response; return Object.freeze({ ok: true, data: response }); }
+  catch (error) { return normalizeFailure(error); }
 }
 
 async function accountCallScheduler(adapter, method, input) {

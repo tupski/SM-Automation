@@ -49,6 +49,11 @@ const appApi = Object.freeze({
     delete: (input) => ipcRenderer.invoke('media:delete', input),
     read: (input) => ipcRenderer.invoke('media:read', input)
   }),
+  platforms: Object.freeze({
+    getCapabilities: () => ipcRenderer.invoke('platforms:capabilities'),
+    validateDraft: (input) => ipcRenderer.invoke('platforms:draft-validate', input),
+    getStatus: (input) => ipcRenderer.invoke('platforms:status', input)
+  }),
   scheduler: Object.freeze({
     getCapabilities: () => ipcRenderer.invoke('scheduler:capabilities'),
     getSettings: () => ipcRenderer.invoke('scheduler:settings-get'),

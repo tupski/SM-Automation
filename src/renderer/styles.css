@@ -16,6 +16,10 @@
 body { min-width: 320px; min-height: 100vh; margin: 0; }
 a { color: inherit; cursor: pointer; }
 :focus-visible { outline: 3px solid #bd542f; outline-offset: 3px; }
+.platform-status-panel { margin-top: 28px; padding-top: 24px; border-top: 1px solid #ded8cc; }
+.platform-status-panel h2 { margin: 0; }
+.platform-status-panel small { display: block; margin-top: 5px; color: #68665f; line-height: 1.45; }
+.platform-status-panel td, .platform-status-panel th { vertical-align: top; }
 .app-frame { min-height: 100vh; display: grid; grid-template-columns: 248px minmax(0, 1fr); }
 .sidebar { display: flex; flex-direction: column; min-height: 100vh; padding: 28px 14px 18px; background: #242d28; color: #f5f3ec; }
 .brand { display: flex; min-height: 44px; align-items: center; gap: 11px; padding: 0 10px; text-decoration: none; }

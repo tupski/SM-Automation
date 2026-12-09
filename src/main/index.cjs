@@ -27,6 +27,7 @@ const IPC_CHANNELS = Object.freeze({
   listDraftsByStatus: 'approval:drafts-by-status', submitForApproval: 'approval:submit', approveDraft: 'approval:approve',
   rejectDraft: 'approval:reject', resubmitDraft: 'approval:resubmit', scheduleDraft: 'approval:schedule',
   unscheduleDraft: 'approval:unschedule', cancelDraft: 'approval:cancel', listCalendarEntries: 'calendar:entries', rescheduleDraft: 'calendar:reschedule',
+  getPlatformCapabilities: 'platforms:capabilities', validatePlatformDraft: 'platforms:draft-validate', getPlatformStatus: 'platforms:status',
   getQueueCapabilities: 'queue:capabilities', getQueueStatuses: 'queue:statuses', listQueue: 'queue:list', getQueueItem: 'queue:item-get',
   enqueueDraft: 'queue:enqueue', cancelQueueItem: 'queue:cancel', pauseQueueItem: 'queue:pause', resumeQueueItem: 'queue:resume',
   setQueuePriority: 'queue:priority', reorderQueue: 'queue:reorder', setGlobalQueuePause: 'queue:global-pause', getGlobalQueuePause: 'queue:global-pause-get',
@@ -61,8 +62,16 @@ function registerIpcHandlers() {
   const media = createMediaServices({ repository: dataRepository, storage: mediaStorage, available: Boolean(dataRepository && mediaStorage) });
   const { createApprovalServices } = require('../shared/approval-services.cjs');
   const approval = createApprovalServices({ repository: dataRepository, available: Boolean(dataRepository) });
-  const { createQueueServices, createMockExecutor } = require('../shared/queue-services.cjs');
-  const queueExecutor = createMockExecutor();
+  const { createPlatformAdapters, createPlatformServices } = require('../shared/platform-adapters.cjs');
+  const platforms = createPlatformServices({ repository: dataRepository, available: Boolean(dataRepository), adapters: createPlatformAdapters() });
+  const { createQueueServices } = require('../shared/queue-services.cjs');
+  const queueExecutor = Object.freeze({
+    async execute(item) {
+      const outcome = await platforms.executeQueueItem(item);
+      if (outcome.ok) return { ok: true, message: 'Mock adapter accepted item; no network call made.' };
+      return { ok: false, category: outcome.error?.category || 'permanent', message: outcome.error?.message || 'Mock adapter rejected item; no network call made.' };
+    }
+  });
   const queue = createQueueServices({ repository: dataRepository, available: Boolean(dataRepository), executor: queueExecutor, workerId: 'electron-main-worker' });
   const { createSchedulerServices } = require('../shared/scheduler-services.cjs');
   const scheduler = createSchedulerServices({ repository: dataRepository, queue, available: Boolean(dataRepository), executor: queueExecutor, workerId: 'electron-main-worker' });
@@ -137,6 +146,9 @@ function registerIpcHandlers() {
     [IPC_CHANNELS.cancelDraft]: (input) => approval.cancelDraft(input),
     [IPC_CHANNELS.listCalendarEntries]: (input) => approval.listCalendarEntries(input),
     [IPC_CHANNELS.rescheduleDraft]: (input) => approval.rescheduleDraft(input),
+    [IPC_CHANNELS.getPlatformCapabilities]: platforms.getCapabilities,
+    [IPC_CHANNELS.validatePlatformDraft]: (input) => platforms.validateDraft(input),
+    [IPC_CHANNELS.getPlatformStatus]: (input) => platforms.status(input),
     [IPC_CHANNELS.getQueueCapabilities]: queue.getCapabilities,
     [IPC_CHANNELS.getQueueStatuses]: queue.getStatuses,
     [IPC_CHANNELS.listQueue]: (input) => queue.listQueue(input),
@@ -164,8 +176,8 @@ function registerIpcHandlers() {
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.getApprovalCapabilities, IPC_CHANNELS.getDraftStatuses, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.getQueueCapabilities, IPC_CHANNELS.getQueueStatuses, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.getGlobalQueuePause, IPC_CHANNELS.getSchedulerCapabilities, IPC_CHANNELS.getSchedulerSettings, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
-      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getMediaCapabilities, IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.getApprovalCapabilities, IPC_CHANNELS.getDraftStatuses, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.getPlatformCapabilities, IPC_CHANNELS.getPlatformStatus, IPC_CHANNELS.getQueueCapabilities, IPC_CHANNELS.getQueueStatuses, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.getGlobalQueuePause, IPC_CHANNELS.getSchedulerCapabilities, IPC_CHANNELS.getSchedulerSettings, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
+      const noPayload = readOnly && ![IPC_CHANNELS.listMedia, IPC_CHANNELS.readMedia, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent, IPC_CHANNELS.getDraft, IPC_CHANNELS.listDraftsByStatus, IPC_CHANNELS.listCalendarEntries, IPC_CHANNELS.getPlatformStatus, IPC_CHANNELS.listQueue, IPC_CHANNELS.getQueueItem, IPC_CHANNELS.listUpcomingSchedules].includes(channel);
       if (noPayload ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });

@@ -30,6 +30,7 @@ export async function renderQueueManager({ content, client, escapeHtml, setFeedb
         <label for="queue-account">Account</label><select id="queue-account"><option value="">All accounts</option></select>
       </div>
       <div id="queue-list" class="account-list"><p class="loading-state" role="status">Loading queue…</p></div>
+      <section class="platform-status-panel" aria-labelledby="platform-status-title"><div class="release-heading"><div><p class="section-kicker">API READINESS</p><h2 id="platform-status-title">Platform integrations</h2></div><button class="secondary-button" id="platform-refresh" type="button">Refresh status</button></div><p id="platform-capability" class="account-note" role="status">Checking platform capabilities…</p><div id="platform-status-list" class="account-list"></div></section>
     </section>
     <section class="release-panel content-panel" aria-labelledby="enqueue-title">
       <div class="release-heading"><div><p class="section-kicker">ADD WORK</p><h2 id="enqueue-title">Eligible drafts</h2></div></div>
@@ -66,6 +67,7 @@ export async function renderQueueManager({ content, client, escapeHtml, setFeedb
   document.getElementById('queue-platform').addEventListener('change', (event) => { state.platform = event.target.value; void refresh(); });
   document.getElementById('queue-status').addEventListener('change', (event) => { state.status = event.target.value; void refresh(); });
   document.getElementById('queue-account').addEventListener('change', (event) => { state.accountId = event.target.value; void refresh(); });
+  document.getElementById('platform-refresh').addEventListener('click', refreshPlatformStatuses);
   document.getElementById('queue-global-pause').addEventListener('click', toggleGlobalPause);
   document.getElementById('queue-run-once').addEventListener('click', runOnce);
   document.getElementById('queue-recover').addEventListener('click', recoverStale);
@@ -88,6 +90,31 @@ export async function renderQueueManager({ content, client, escapeHtml, setFeedb
   function syncPauseButton() {
     document.getElementById('queue-global-pause').textContent = state.paused ? 'Resume all' : 'Pause all';
     document.getElementById('queue-global-pause').classList.toggle('destructive-button', state.paused);
+  }
+
+  async function refreshPlatformStatuses() {
+    const statusList = document.getElementById('platform-status-list');
+    const result = await client.platforms.getCapabilities();
+    if (!result.ok) {
+      setFeedback(document.getElementById('platform-capability'), result.error.message, true);
+      statusList.innerHTML = '';
+      return;
+    }
+    const data = result.data;
+    setFeedback(document.getElementById('platform-capability'), `Execution mode: ${escapeHtml(data.executionMode || 'unavailable')}. No real platform requests are made.`, false);
+    const platforms = data.platforms || {};
+    statusList.innerHTML = `<div class="account-table-wrap"><table class="account-table"><caption class="visually-hidden">Official API capability and local authorization status by platform</caption><thead><tr><th scope="col">Platform</th><th scope="col">Integration</th><th scope="col">Official API scope</th><th scope="col">Account check</th></tr></thead><tbody>${PLATFORMS.filter((platform) => platform !== 'all').map((platform) => {
+      const info = platforms[platform] || {};
+      const account = state.accounts.find((row) => row.platform === platform);
+      const label = account ? `${account.label} — local account label only` : 'No local account record';
+      return `<tr><th scope="row">${escapeHtml(platform)}</th><td>${escapeHtml(info.status || 'unavailable')}<small>${escapeHtml(info.reason || 'Adapter unavailable')}</small></td><td>${escapeHtml(info.supported || 'Capability not verified')}<small>${escapeHtml((info.requirements || []).join(', '))}</small><small>${escapeHtml((info.limitations || []).join('; '))}</small></td><td>${escapeHtml(label)}${account ? `<button class="text-button" type="button" data-platform-validate="${escapeHtml(platform)}">Validate draft</button>` : ''}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+    statusList.querySelectorAll('[data-platform-validate]').forEach((button) => button.addEventListener('click', async () => {
+      const draft = state.drafts.find((row) => row.platform === button.dataset.platform);
+      if (!draft) { setFeedback(document.getElementById('platform-capability'), `No eligible draft exists for ${button.dataset.platform}.`, true); return; }
+      const validation = await client.platforms.validateDraft({ draftId: draft.id });
+      setFeedback(document.getElementById('platform-capability'), validation.ok ? `${button.dataset.platform} draft content validated locally; authorization unavailable.` : validation.error.message, !validation.ok);
+    }));
   }
 
   async function refresh() {
@@ -218,5 +245,5 @@ export async function renderQueueManager({ content, client, escapeHtml, setFeedb
       <h4>Attempt history</h4>${history.length ? `<ul class="cal-history">${history.map((entry) => `<li>${escapeHtml(formatTime(entry.created_at))} — ${escapeHtml(entry.event)}${entry.attempt_count === null ? '' : ` · attempt ${entry.attempt_count}`}${entry.message ? ` · ${escapeHtml(entry.message)}` : ''}</li>`).join('')}</ul>` : '<p>No events recorded.</p>'}`;
   }
 
-  await refresh();
+  await Promise.all([refresh(), refreshPlatformStatuses()]);
 }

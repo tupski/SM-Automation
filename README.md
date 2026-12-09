@@ -87,3 +87,18 @@ Batasan: verifikasi hanya browser-mode dan Node `node:sqlite` fixture; runtime E
 ## Phase 9 Scheduler
 
 Scheduler beroperasi hanya di Electron main process; tidak ada localhost atau renderer worker. Satu timer mengamati jadwal UTC, lalu enqueue due approved drafts melalui Phase 8 persistent queue. Queue remains sole execution source and Queue Manager exposes explicit mock `runOnce`; no real posting occurs. Scheduler settings persist enabled state, polling interval, and IANA timezone. Upcoming view supports reschedule and cancellation, displays converted local time, and rejects ambiguous or nonexistent DST local times. Phase 9 checks use Node.js `node:sqlite` fixtures; Electron runtime and packaged behavior remain unverified.
+
+## Phase 10: Official API adapters
+
+`src/shared/platform-adapters.cjs` defines isolated mock-only adapter contract v1 for Facebook, Instagram, Threads and TikTok. Queue execution rechecks approved/scheduled draft state, draft/queue platform match, and assigned account platform before adapter execution. Since OAuth and API credentials are not configured, adapters report authorization unavailable and queue attempts require user action. No network calls or live posts occur.
+
+| Platform | Official API capability | Current integration state |
+| --- | --- | --- |
+| Facebook | Page feed message/link posts; Page token, `pages_manage_posts`, `pages_read_engagement`, `pages_show_list`, and `CREATE_CONTENT` task | Unavailable; no OAuth, Page selection or media workflow |
+| Instagram | Business/Creator media publishing through container and publish flow; permissions depend on login flow | Unavailable; no account eligibility, OAuth or media upload workflow |
+| Threads | Container creation then publish; `threads_basic`, `threads_content_publish`, advanced access or tester relationship | Unavailable; no OAuth or processing flow |
+| TikTok | Video/photo Content Posting; `video.publish`, current creator info, user-selected metadata and consent; audit required for public visibility | Unavailable; no auth, creator UX, upload, consent or audit flow |
+
+Official documentation matrix: [docs/phase10-api-capabilities.md](docs/phase10-api-capabilities.md). Queue Manager shows capabilities, unavailable status, local-only account label, and local draft validation. Account label does not imply connected or authorized session.
+
+`npm run check:phase10` uses synthetic SQLite and in-memory mock transports only. It tests adapter contract, failure isolation, approval/account revalidation, capability secrecy, and that unauthenticated queue work does not call publish transport. External platform access and Electron packaged runtime remain unverified.
