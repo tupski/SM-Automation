@@ -15,7 +15,11 @@ const IPC_CHANNELS = Object.freeze({
   getProxyCapabilities: 'proxies:capabilities', listProxies: 'proxies:list', createProxy: 'proxies:create',
   updateProxy: 'proxies:update', deleteProxy: 'proxies:delete', assignProxy: 'proxies:assign',
   unassignProxy: 'proxies:unassign', listProxyAssignments: 'proxies:assignments-list',
-  getProxyHistory: 'proxies:history', testProxy: 'proxies:test'
+  getProxyHistory: 'proxies:history', testProxy: 'proxies:test',
+  getContentCapabilities: 'content:capabilities', listListings: 'listings:list', createListing: 'listings:create',
+  updateListing: 'listings:update', deleteListing: 'listings:delete', bulkUpdateListings: 'listings:bulk-update',
+  findDuplicateListing: 'listings:duplicate', listTemplates: 'templates:list', saveTemplate: 'templates:save',
+  deleteTemplate: 'templates:delete', previewContent: 'content:preview', saveContentDraft: 'content:draft-save', listContentDrafts: 'content:drafts-list'
 });
 let dataRepository = null;
 
@@ -61,12 +65,25 @@ function registerIpcHandlers() {
     [IPC_CHANNELS.unassignProxy]: (input) => proxies.unassign(input),
     [IPC_CHANNELS.listProxyAssignments]: proxies.listAssignments,
     [IPC_CHANNELS.getProxyHistory]: (input) => proxies.history(input),
-    [IPC_CHANNELS.testProxy]: (input) => proxies.test(input)
+    [IPC_CHANNELS.testProxy]: (input) => proxies.test(input),
+    [IPC_CHANNELS.getContentCapabilities]: services.getContentCapabilities,
+    [IPC_CHANNELS.listListings]: (input) => services.listListings(input),
+    [IPC_CHANNELS.createListing]: (input) => services.createListing(input),
+    [IPC_CHANNELS.updateListing]: (input) => services.updateListing(input),
+    [IPC_CHANNELS.deleteListing]: (input) => services.deleteListing(input),
+    [IPC_CHANNELS.bulkUpdateListings]: (input) => services.bulkUpdateListings(input),
+    [IPC_CHANNELS.findDuplicateListing]: (input) => services.findDuplicateListing(input),
+    [IPC_CHANNELS.listTemplates]: (input) => services.listTemplates(input),
+    [IPC_CHANNELS.saveTemplate]: (input) => services.saveTemplate(input),
+    [IPC_CHANNELS.deleteTemplate]: (input) => services.deleteTemplate(input),
+    [IPC_CHANNELS.previewContent]: (input) => services.previewContent(input),
+    [IPC_CHANNELS.saveContentDraft]: (input) => services.saveContentDraft(input),
+    [IPC_CHANNELS.listContentDrafts]: (input) => services.listContentDrafts(input)
   };
   for (const [channel, handler] of Object.entries(handlers)) {
     ipcMain.handle(channel, async (event, payload) => {
       if (!authorizeIpcSender(event)) throw new Error('Unauthorized IPC sender');
-      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments].includes(channel);
+      const readOnly = [IPC_CHANNELS.getInfo, IPC_CHANNELS.getVersion, IPC_CHANNELS.getHealth, IPC_CHANNELS.getAccountCapabilities, IPC_CHANNELS.listAccounts, IPC_CHANNELS.getProxyCapabilities, IPC_CHANNELS.listProxies, IPC_CHANNELS.listProxyAssignments, IPC_CHANNELS.getContentCapabilities, IPC_CHANNELS.listListings, IPC_CHANNELS.listTemplates, IPC_CHANNELS.listContentDrafts, IPC_CHANNELS.previewContent].includes(channel);
       if (readOnly ? payload !== undefined : (!payload || typeof payload !== 'object' || Array.isArray(payload))) throw new TypeError('Invalid IPC payload');
       return handler(payload);
     });

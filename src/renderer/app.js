@@ -6,7 +6,7 @@ const breadcrumb = document.getElementById('breadcrumb');
 const navLinks = [...document.querySelectorAll('[data-page]')];
 const pages = Object.freeze({
   dashboard: { title: 'Dashboard', ready: true }, accounts: { title: 'Accounts', ready: true }, proxies: { title: 'Proxies', ready: true },
-  'content-manager': { title: 'Content manager', ready: false }, 'media-library': { title: 'Media library', ready: false },
+  'content-manager': { title: 'Content manager', ready: true }, 'media-library': { title: 'Media library', ready: false },
   calendar: { title: 'Content calendar', ready: false }, 'queue-manager': { title: 'Queue manager', ready: false },
   'posting-history': { title: 'Posting history', ready: false }, analytics: { title: 'Analytics', ready: false }, plugins: { title: 'Plugins', ready: false }, settings: { title: 'Settings', ready: false }
 });
@@ -25,6 +25,7 @@ function renderPage() {
   });
   if (key === 'accounts') renderAccounts();
   else if (key === 'proxies') renderProxies();
+  else if (key === 'content-manager') renderContentManager();
   else content.innerHTML = page.ready ? `
     <section class="intro" aria-labelledby="page-title"><p class="eyebrow">LOCAL WORKSPACE</p><h1 id="page-title">A clear starting point.</h1><p class="intro-copy">Shared desktop and browser shell is ready. Account metadata and local TOTP are available in desktop runtime when storage capabilities are present.</p></section>
     <section class="release-panel" aria-labelledby="release-title"><div class="release-heading"><div><p class="section-kicker">CURRENT FOUNDATION</p><h2 id="release-title">Hybrid application shell</h2></div><span id="runtime-state" class="release-state"><span class="status-dot" aria-hidden="true"></span>Checking runtime</span></div>
@@ -312,6 +313,178 @@ async function renderProxies() {
       setFeedback(document.getElementById('assignment-feedback'), 'Proxy dilepaskan dari akun.'); await refreshData(); await openDetails(id);
     });
   }
+}
+
+async function renderContentManager() {
+  content.innerHTML = `
+    <section class="intro" aria-labelledby="page-title"><p class="eyebrow">CONTENT WORKSPACE</p><h1 id="page-title">Listings and drafts</h1><p class="intro-copy">Maintain listing details, match platform templates, inspect resolved text, then save draft variants for review.</p></section>
+    <section class="release-panel content-panel" aria-labelledby="listings-title"><div class="release-heading"><div><p class="section-kicker">LISTING REGISTER</p><h2 id="listings-title">Listings</h2></div><button class="primary-button" id="add-listing" type="button">Add listing</button></div>
+      <p id="content-capability" class="account-note" role="status">Checking local content storage…</p><p id="content-feedback" class="account-feedback" role="status" aria-live="polite"></p>
+      <form id="listing-filters" class="content-filters"><label for="listing-search">Search</label><input id="listing-search" type="search" placeholder="Title, description, location"><label for="listing-category-filter">Category</label><select id="listing-category-filter"><option value="">All categories</option></select><button class="secondary-button" type="submit">Apply filters</button></form>
+      <div id="listing-list" class="account-list"><p class="loading-state" role="status">Loading listings…</p></div></section>
+    <section class="release-panel content-panel" aria-labelledby="templates-title"><div class="release-heading"><div><p class="section-kicker">REUSABLE COPY</p><h2 id="templates-title">Templates</h2></div><button class="secondary-button" id="add-template" type="button">Add template</button></div><div id="template-list" class="account-list"><p class="loading-state" role="status">Loading templates…</p></div></section>
+    <section class="release-panel content-panel" aria-labelledby="drafts-title"><div class="release-heading"><div><p class="section-kicker">PREPARED VARIANTS</p><h2 id="drafts-title">Drafts</h2></div></div><div id="draft-list" class="account-list"><p class="loading-state" role="status">Loading drafts…</p></div></section>
+    <dialog id="listing-dialog" class="account-dialog content-dialog" aria-labelledby="listing-dialog-title"><form id="listing-form" novalidate><div class="dialog-heading"><div><p class="section-kicker">LISTING DETAILS</p><h2 id="listing-dialog-title">Add listing</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close listing form">Close</button></div><input id="listing-id" type="hidden"><div class="content-form-grid"><div><label for="listing-title">Title</label><input id="listing-title" required maxlength="500"></div><div><label for="listing-category">Category</label><input id="listing-category" maxlength="128"></div><div><label for="listing-price">Price</label><input id="listing-price" maxlength="64"></div><div><label for="listing-location">Location</label><input id="listing-location" maxlength="256"></div><div class="wide-field"><label for="listing-description">Description</label><textarea id="listing-description" rows="5" maxlength="10000"></textarea></div><div class="wide-field"><label for="listing-media">Media references (one per line)</label><textarea id="listing-media" rows="2" placeholder="Existing path or media ID"></textarea><small>References only. This feature does not copy or store media files.</small></div></div><p id="listing-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Cancel</button><button class="primary-button" type="submit">Save listing</button></div></form></dialog>
+    <dialog id="template-dialog" class="account-dialog content-dialog" aria-labelledby="template-dialog-title"><form id="template-form" novalidate><div class="dialog-heading"><div><p class="section-kicker">TEMPLATE DETAILS</p><h2 id="template-dialog-title">Add template</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close template form">Close</button></div><input id="template-id" type="hidden"><label for="template-name">Template name</label><input id="template-name" required maxlength="128"><label for="template-platform">Platform</label><select id="template-platform"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option><option value="tiktok">TikTok</option></select><label for="template-category">Category</label><input id="template-category" maxlength="128"><label for="template-body">Template text</label><textarea id="template-body" rows="8" required maxlength="10000"></textarea><p class="proxy-secret-note">Variables: {kategori}, {judul}, {harga}, {lokasi}, {telepon}, {nomor_telepon}, {nomor_wa}, {nama_agent}, {nama_agency}. Unknown or missing values remain visible in preview.</p><p id="template-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Cancel</button><button class="primary-button" type="submit">Save template</button></div></form></dialog>
+    <dialog id="preview-dialog" class="account-dialog content-dialog" aria-labelledby="preview-title"><form id="preview-form"><div class="dialog-heading"><div><p class="section-kicker">PLATFORM PREVIEW</p><h2 id="preview-title">Prepare content</h2></div><button class="icon-button" type="button" data-content-close aria-label="Close preview">Close</button></div><input id="preview-listing-id" type="hidden"><label for="preview-platform">Platform</label><select id="preview-platform"><option value="facebook">Facebook</option><option value="instagram">Instagram</option><option value="threads">Threads</option><option value="tiktok">TikTok</option></select><label for="preview-template">Category template</label><select id="preview-template"></select><label for="preview-currency">Price currency</label><select id="preview-currency"><option value="IDR">IDR</option><option value="USD">USD</option><option value="SGD">SGD</option></select><div id="platform-preview" class="platform-preview" aria-live="polite"></div><p id="preview-form-message" class="dialog-message" role="alert"></p><div class="dialog-actions"><button class="secondary-button" type="button" data-content-close>Close</button><button class="primary-button" type="submit">Save draft</button></div></form></dialog>`;
+  document.getElementById('main-content').focus({ preventScroll: true });
+  const client = createAppClient(createRuntimeAdapter(window));
+  const capability = await client.content.getCapabilities();
+  const enabled = Boolean(capability.ok && capability.data.available);
+  const note = document.getElementById('content-capability');
+  setFeedback(note, enabled ? 'Local listing, template and draft storage available.' : capability.data?.reason || capability.error?.message || 'Content storage unavailable.', !enabled);
+  const listingList = document.getElementById('listing-list');
+  const templateList = document.getElementById('template-list');
+  const draftList = document.getElementById('draft-list');
+  const feedback = document.getElementById('content-feedback');
+  const listingDialog = document.getElementById('listing-dialog');
+  const templateDialog = document.getElementById('template-dialog');
+  const previewDialog = document.getElementById('preview-dialog');
+  let listings = [];
+  let templates = [];
+  let drafts = [];
+  document.querySelectorAll('[data-content-close]').forEach((button) => button.addEventListener('click', () => button.closest('dialog').close()));
+  document.getElementById('add-listing').disabled = !enabled;
+  document.getElementById('add-template').disabled = !enabled;
+  if (!enabled) {
+    const message = escapeHtml(capability.data?.reason || capability.error?.message || 'Open desktop runtime with secure local storage.');
+    listingList.innerHTML = `<p class="error-state" role="alert">${message}</p>`;
+    templateList.innerHTML = `<p class="error-state" role="alert">${message}</p>`;
+    draftList.innerHTML = `<p class="error-state" role="alert">${message}</p>`;
+    return;
+  }
+  document.getElementById('add-listing').addEventListener('click', () => openListing());
+  document.getElementById('add-template').addEventListener('click', () => openTemplate());
+  document.getElementById('listing-filters').addEventListener('submit', (event) => { event.preventDefault(); void refreshListings(); });
+  document.getElementById('listing-form').addEventListener('submit', saveListing);
+  document.getElementById('template-form').addEventListener('submit', saveTemplate);
+  document.getElementById('preview-form').addEventListener('submit', saveDraft);
+  for (const dialog of [listingDialog, templateDialog, previewDialog]) dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+  document.getElementById('preview-platform').addEventListener('change', refreshPreviewTemplates);
+  document.getElementById('preview-template').addEventListener('change', updatePreview);
+  document.getElementById('preview-currency').addEventListener('change', updatePreview);
+  async function refreshListings() {
+    listingList.innerHTML = '<p class="loading-state" role="status">Loading listings…</p>';
+    const result = await client.content.listListings({ query: document.getElementById('listing-search').value, category: document.getElementById('listing-category-filter').value });
+    if (!result.ok) { listingList.innerHTML = `<p class="error-state" role="alert">${escapeHtml(result.error.message)}</p>`; return; }
+    listings = result.data;
+    const categories = [...new Set(listings.map((row) => row.category).filter(Boolean))].sort();
+    const filter = document.getElementById('listing-category-filter');
+    const selected = filter.value;
+    filter.innerHTML = '<option value="">All categories</option>' + categories.map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`).join('');
+    if (categories.includes(selected)) filter.value = selected;
+    if (!listings.length) { listingList.innerHTML = '<div class="empty-state"><h3>No listings match</h3><p>Add listing details or clear filters to see saved records.</p><button class="secondary-button" id="empty-listing-add" type="button">Add listing</button></div>'; document.getElementById('empty-listing-add').addEventListener('click', () => openListing()); return; }
+    listingList.innerHTML = `<div class="account-table-wrap content-table-wrap"><table class="account-table content-table"><thead><tr><th><input id="select-visible" type="checkbox" aria-label="Select visible listings"></th><th scope="col">Title</th><th scope="col">Category</th><th scope="col">Price</th><th scope="col">Location</th><th scope="col">Actions</th></tr></thead><tbody>${listings.map((row) => `<tr><td><input type="checkbox" data-select-listing="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row.title)}"></td><td><strong>${escapeHtml(row.title)}</strong><small>${escapeHtml(row.description.slice(0, 100))}</small></td><td>${escapeHtml(row.category)}</td><td>${escapeHtml(row.price)}</td><td>${escapeHtml(row.location)}</td><td><div class="account-actions"><button class="text-button" type="button" data-edit-listing="${escapeHtml(row.id)}">Edit</button><button class="text-button" type="button" data-preview-listing="${escapeHtml(row.id)}">Prepare</button><button class="text-button destructive-button" type="button" data-delete-listing="${escapeHtml(row.id)}">Delete</button></div></td></tr>`).join('')}</tbody></table></div><form id="bulk-listing-form" class="bulk-edit"><strong>Bulk edit selected</strong><label for="bulk-category">Set category</label><input id="bulk-category" maxlength="128"><label for="bulk-location">Set location</label><input id="bulk-location" maxlength="256"><button class="secondary-button" type="submit">Apply changes</button></form>`;
+    document.getElementById('select-visible').addEventListener('change', (event) => listingList.querySelectorAll('[data-select-listing]').forEach((box) => { box.checked = event.target.checked; }));
+    listingList.querySelectorAll('[data-edit-listing]').forEach((button) => button.addEventListener('click', () => openListing(listings.find((row) => row.id === button.dataset.editListing))));
+    listingList.querySelectorAll('[data-preview-listing]').forEach((button) => button.addEventListener('click', () => openPreview(button.dataset.previewListing)));
+    listingList.querySelectorAll('[data-delete-listing]').forEach((button) => button.addEventListener('click', () => removeListing(button.dataset.deleteListing)));
+    document.getElementById('bulk-listing-form').addEventListener('submit', bulkEditListings);
+  }
+  function openListing(row = null) {
+    const form = document.getElementById('listing-form'); form.reset();
+    document.getElementById('listing-id').value = row?.id || '';
+    document.getElementById('listing-dialog-title').textContent = row ? 'Edit listing' : 'Add listing';
+    for (const [field, value] of [['title', row?.title], ['category', row?.category], ['price', row?.price], ['location', row?.location], ['description', row?.description], ['media', row?.mediaRefs?.join('\\n')]]) document.getElementById(`listing-${field}`).value = value || '';
+    document.getElementById('listing-form-message').textContent = ''; listingDialog.showModal(); document.getElementById('listing-title').focus();
+  }
+  async function saveListing(event) {
+    event.preventDefault(); const id = document.getElementById('listing-id').value;
+    const input = { title: document.getElementById('listing-title').value, category: document.getElementById('listing-category').value, price: document.getElementById('listing-price').value, location: document.getElementById('listing-location').value, description: document.getElementById('listing-description').value, mediaRefs: document.getElementById('listing-media').value.split(/[;\\n]/).map((value) => value.trim()).filter(Boolean) };
+    if (!event.currentTarget.reportValidity()) return;
+    const duplicate = await client.content.findDuplicateListing({ title: input.title, category: input.category });
+    if (!id && duplicate.ok && duplicate.data && !window.confirm(`Similar listing exists: “${duplicate.data.title}”. Save another listing?`)) return;
+    const result = id ? await client.content.updateListing({ ...input, id }) : await client.content.createListing(input);
+    if (!result.ok) { document.getElementById('listing-form-message').textContent = result.error.message; return; }
+    listingDialog.close(); setFeedback(feedback, id ? 'Listing updated.' : 'Listing saved.'); await refreshListings();
+  }
+  async function removeListing(id) {
+    const row = listings.find((item) => item.id === id);
+    if (!row || !window.confirm(`Delete listing “${row.title}” and its saved drafts?`)) return;
+    const result = await client.content.deleteListing({ id });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    setFeedback(feedback, 'Listing and linked drafts deleted.'); await refreshListings(); await refreshDrafts();
+  }
+  async function bulkEditListings(event) {
+    event.preventDefault(); const ids = [...listingList.querySelectorAll('[data-select-listing]:checked')].map((input) => input.dataset.selectListing);
+    const changes = {}; const category = document.getElementById('bulk-category').value; const location = document.getElementById('bulk-location').value;
+    if (category) changes.category = category; if (location) changes.location = location;
+    if (!ids.length || !Object.keys(changes).length) { setFeedback(feedback, 'Select listings and enter at least one field to change.', true); return; }
+    const result = await client.content.bulkUpdateListings({ ids, changes });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    setFeedback(feedback, `Updated ${result.data.length} selected listings.`); await refreshListings();
+  }
+  async function refreshTemplates() {
+    templateList.innerHTML = '<p class="loading-state" role="status">Loading templates…</p>';
+    const result = await client.content.listTemplates();
+    if (!result.ok) { templateList.innerHTML = `<p class="error-state" role="alert">${escapeHtml(result.error.message)}</p>`; return; }
+    templates = result.data;
+    if (!templates.length) { templateList.innerHTML = '<p class="empty-state">No templates saved. Add platform copy matched to listing categories.</p>'; return; }
+    templateList.innerHTML = `<div class="account-table-wrap"><table class="account-table"><thead><tr><th scope="col">Template</th><th scope="col">Platform</th><th scope="col">Category</th><th scope="col">Text</th><th scope="col">Actions</th></tr></thead><tbody>${templates.map((row) => `<tr><td>${escapeHtml(row.name)}</td><td>${escapeHtml(row.platform)}</td><td>${escapeHtml(row.category)}</td><td>${escapeHtml(row.body.slice(0, 90))}</td><td><button class="text-button" type="button" data-edit-template="${escapeHtml(row.id)}">Edit</button> <button class="text-button destructive-button" type="button" data-delete-template="${escapeHtml(row.id)}">Delete</button></td></tr>`).join('')}</tbody></table></div>`;
+    templateList.querySelectorAll('[data-edit-template]').forEach((button) => button.addEventListener('click', () => openTemplate(templates.find((row) => row.id === button.dataset.editTemplate))));
+    templateList.querySelectorAll('[data-delete-template]').forEach((button) => button.addEventListener('click', () => removeTemplate(button.dataset.deleteTemplate)));
+  }
+  function openTemplate(row = null) {
+    document.getElementById('template-form').reset(); document.getElementById('template-id').value = row?.id || '';
+    document.getElementById('template-dialog-title').textContent = row ? 'Edit template' : 'Add template';
+    for (const [field, value] of [['name', row?.name], ['platform', row?.platform], ['category', row?.category], ['body', row?.body]]) if (value) document.getElementById(`template-${field}`).value = value;
+    document.getElementById('template-form-message').textContent = ''; templateDialog.showModal(); document.getElementById('template-name').focus();
+  }
+  async function saveTemplate(event) {
+    event.preventDefault(); if (!event.currentTarget.reportValidity()) return;
+    const id = document.getElementById('template-id').value;
+    const result = await client.content.saveTemplate({ id: id || undefined, name: document.getElementById('template-name').value, platform: document.getElementById('template-platform').value, category: document.getElementById('template-category').value, body: document.getElementById('template-body').value });
+    if (!result.ok) { document.getElementById('template-form-message').textContent = result.error.message; return; }
+    templateDialog.close(); setFeedback(feedback, 'Template saved.'); await refreshTemplates();
+  }
+  async function removeTemplate(id) {
+    const row = templates.find((item) => item.id === id);
+    if (!row || !window.confirm(`Delete template “${row.name}”? Saved drafts remain unchanged.`)) return;
+    const result = await client.content.deleteTemplate({ id });
+    if (!result.ok) { setFeedback(feedback, result.error.message, true); return; }
+    setFeedback(feedback, 'Template deleted.'); await refreshTemplates();
+  }
+  async function refreshPreviewTemplates() {
+    const platform = document.getElementById('preview-platform').value;
+    const category = listings.find((row) => row.id === document.getElementById('preview-listing-id').value)?.category || '';
+    const result = await client.content.listTemplates({ platform, category });
+    const select = document.getElementById('preview-template');
+    if (!result.ok) { document.getElementById('preview-form-message').textContent = result.error.message; return; }
+    const matches = result.data; select.innerHTML = '<option value="">Choose template</option>' + matches.map((row) => `<option value="${escapeHtml(row.id)}">${escapeHtml(row.name)} · ${escapeHtml(row.category || 'Any category')}</option>`).join('');
+    select.dataset.templates = JSON.stringify(matches); updatePreview();
+  }
+  function openPreview(id) {
+    document.getElementById('preview-form').reset(); document.getElementById('preview-listing-id').value = id; document.getElementById('preview-currency').value = 'IDR';
+    document.getElementById('preview-form-message').textContent = ''; previewDialog.showModal(); void refreshPreviewTemplates();
+  }
+  async function updatePreview() {
+    const id = document.getElementById('preview-listing-id').value; const listing = listings.find((row) => row.id === id);
+    const select = document.getElementById('preview-template'); let choices = [];
+    try { choices = JSON.parse(select.dataset.templates || '[]'); } catch {}
+    const template = choices.find((row) => row.id === select.value); const preview = document.getElementById('platform-preview');
+    if (!listing || !template) { preview.innerHTML = '<p>Choose platform and matching category template to see resolved copy.</p>'; return; }
+    const result = await client.content.previewContent({ listingId: id, platform: template.platform, templateId: template.id, currency: document.getElementById('preview-currency').value });
+    if (!result.ok) { preview.textContent = result.error.message; return; }
+    const draft = result.data;
+    preview.dataset.body = draft.body; preview.dataset.missing = JSON.stringify(draft.missingVariables); preview.dataset.platform = template.platform; preview.dataset.template = template.id;
+    preview.innerHTML = `<pre>${escapeHtml(draft.body)}</pre>${draft.missingVariables.length ? `<p class="error-state">Missing or unknown values: ${draft.missingVariables.map(escapeHtml).join(', ')}</p>` : '<p class="success-state">All template variables resolved.</p>'}`;
+  }
+  async function saveDraft(event) {
+    event.preventDefault(); const preview = document.getElementById('platform-preview');
+    if (!preview.dataset.body) { document.getElementById('preview-form-message').textContent = 'Select a matching template before saving draft.'; return; }
+    const result = await client.content.saveDraft({ listingId: document.getElementById('preview-listing-id').value, platform: preview.dataset.platform, templateId: preview.dataset.template, currency: document.getElementById('preview-currency').value });
+    if (!result.ok) { document.getElementById('preview-form-message').textContent = result.error.message; return; }
+    previewDialog.close(); setFeedback(feedback, `Draft saved for ${result.data.platform}. No publishing action was performed.`); await refreshDrafts();
+  }
+  async function refreshDrafts() {
+    draftList.innerHTML = '<p class="loading-state" role="status">Loading drafts…</p>';
+    const result = await client.content.listDrafts({});
+    if (!result.ok) { draftList.innerHTML = `<p class="error-state" role="alert">${escapeHtml(result.error.message)}</p>`; return; }
+    drafts = result.data;
+    if (!drafts.length) { draftList.innerHTML = '<p class="empty-state">No platform drafts yet. Prepare a listing to create first saved variant.</p>'; return; }
+    draftList.innerHTML = `<div class="account-table-wrap"><table class="account-table"><thead><tr><th scope="col">Platform</th><th scope="col">Listing</th><th scope="col">Preview</th><th scope="col">Missing values</th></tr></thead><tbody>${drafts.map((row) => `<tr><td>${escapeHtml(row.platform)}</td><td>${escapeHtml(listings.find((listing) => listing.id === row.listing_id)?.title || row.listing_id)}</td><td><pre>${escapeHtml(row.body.slice(0, 180))}</pre></td><td>${escapeHtml(row.missingVariables.join(', '))}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  await Promise.all([refreshListings(), refreshTemplates(), refreshDrafts()]);
 }
 
 async function loadRuntimeStatus() {

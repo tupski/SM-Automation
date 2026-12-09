@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-Implementation status: TASK 007 hybrid desktop and localhost web foundation implemented on branch `refactor/electron-foundation`. TASK 008 Phase 2 groundwork adds versioned core schema, driver-injected local repository, safeStorage-backed secret boundary, and scoped Node.js checks. Phase 4 proxy manager adds CRUD, encrypted proxy credentials, account assignments, connection history, bounded protocol health checks, and narrow Electron IPC. Checks negotiate HTTP CONNECT, HTTPS TLS plus CONNECT, or SOCKS5 against a loopback target; timeout defaults to 5000 ms and accepts 100–30000 ms. This verifies proxy protocol negotiation to local target only, not public internet or platform reachability. Production Electron SQLite and safeStorage integration remain unverified: Node 24 `node:sqlite` checks do not demonstrate Electron compatibility. Existing legacy files remain unchanged and recoverable; their workflows are not connected to the new renderer. No packaged smoke, GUI click-through, session persistence, or performance check completed. Phase 1, Phase 2 and Phase 4 runtime gates remain open.
+Implementation status: TASK 007 hybrid desktop and localhost web foundation implemented on branch `refactor/electron-foundation`. TASK 008 Phase 2 groundwork adds versioned core schema, driver-injected local repository, safeStorage-backed secret boundary, and scoped Node.js checks. Phase 4 proxy manager adds CRUD, encrypted proxy credentials, account assignments, connection history, bounded protocol health checks, and narrow Electron IPC. Phase 5 native listing and content management adds migration v3, listing/template CRUD, content preview and draft persistence through desktop IPC. Checks negotiate HTTP CONNECT, HTTPS TLS plus CONNECT, or SOCKS5 against a loopback target; timeout defaults to 5000 ms and accepts 100–30000 ms. This verifies proxy protocol negotiation to local target only, not public internet or platform reachability. Production Electron SQLite and safeStorage integration remain unverified: Node 24 `node:sqlite` checks do not demonstrate Electron compatibility. Existing legacy files remain unchanged and recoverable; their workflows are not connected to the new renderer. No packaged smoke, GUI click-through, session persistence, or performance check completed. Phase 1, Phase 2 and Phase 4 runtime gates remain open. Phase 5 Node fixture checks pass; Electron production runtime remains unverified.
 
 This plan began as a planning artifact. Phase 1 foundation implemented on `refactor/electron-foundation`; Phase 2 groundwork implemented without dependency installation or live account/service access. Node 24 fixture checks can exercise SQLite code, but Electron 28 database compatibility and packaged runtime remain unverified. Recheck source anchors before each implementation phase because line numbers can move.
 
@@ -12,7 +12,7 @@ Supported platforms are Facebook, Instagram, Threads, and TikTok only. WhatsApp,
 
 ### Entry points and dependencies
 
-- `package.json` selects CommonJS [`main.js`](main.js:1), with `npm start` as only script ([manifest](package.json:5)). It declares `xlsx` `^0.18.5`, Electron `^28.2.0`, and `electron-builder` `^24.9.0` ([manifest](package.json:12)); lockfile resolves Electron 28.3.3, electron-builder 24.13.3 and xlsx 0.18.5. No database driver or proxy driver is declared or resolved in the lockfile.
+- `package.json` selects CommonJS [`main.js`](main.js:1), with `npm start` as only script ([manifest](package.json:5)). It declares legacy `xlsx` `^0.18.5`, Electron `^28.2.0`, and `electron-builder` `^24.9.0` ([manifest](package.json:12)); Phase 5 does not use Excel or add dependencies. No database driver or proxy driver is declared or resolved in the lockfile.
 - [`main.js`](main.js:6) creates a `BrowserWindow`, loads `index.html`, enables `nodeIntegration`, disables `contextIsolation`, and enables `webviewTag` ([options](main.js:13)). It has no explicit preload or IPC handlers; imported `ipcMain` is unused in inspected source. This is current behavior, not the target.
 - [`index.html`](index.html:9) is the active monolith. It contains inline application code, imports Tailwind from a remote CDN, directly uses Node `require`, defines UI and feature logic, persists state in `localStorage`, and embeds platform webviews. `renderer.js` only attaches basic navigation handlers ([`renderer.js`](renderer.js:1)); `style.css` and `renderer.js` are not the active HTML's main application implementation based on inspected references. `main.js.txt` is a text copy, not the package entry point.
 
@@ -115,11 +115,13 @@ Phases proceed in this order. Each phase needs scope review before code changes;
 
 **Gate:** service-level HTTP CONNECT and authenticated SOCKS5 negotiation, credential isolation, timeout validation, assignment persistence and history have synthetic checks. HTTPS proxy handshake lacks a local certificate-backed test fixture. Packaged behavior and Electron safeStorage/SQLite integration remain unverified. Browser capability-only behavior remains fail-closed. Proxy use excludes evasion, rotation to evade limits, CAPTCHA bypass, fingerprint spoofing and rate-limit/security-challenge circumvention. Phase 4 implementation work stops here; these runtime gates remain open.
 
-### Phase 5: Excel importer and templates
+### Phase 5: Native Listing and Content Management
 
-**Depends on:** Phases 1–3 and data model. **Work:** preserve current Marketplace listing workbook contract and parser behavior through synthetic fixtures, then add row validation/reporting, multi-photo resolution, preview and supported template variables from `AGENTS.md`. Keep legacy unsupported importers separate only for dependency/regression checks before planned removal; do not expand them.
+**Status:** implemented in this task. Migration v3, repository/service CRUD, duplicate checks, search/category filtering, bulk edits, reusable templates, listing/profile/default placeholder resolution, missing-variable reports, currency/linebreak formatting, platform preview and draft-only variants are present. Media remains external references. No Excel importer or dependency added.
 
-**Gate:** legacy and extracted supported-workflow outputs match fixtures; malformed/partial rows retain valid data with explicit error reporting; no workbook writes; tests use synthetic paths/data and no external transport. Any intentional behavior change gets separate approval and fixture update.
+**Validation:** Phase 5 check plus Phase 2–4, foundation and hybrid regressions pass on Node.js 24 with `node:sqlite` fixtures. Electron 28 packaged runtime remains unverified.
+
+**Scope limit:** stop here. Phase 6 is not started and requires separate authorization.
 
 ### Phase 6: Media Library
 
@@ -177,7 +179,7 @@ Phases proceed in this order. Each phase needs scope review before code changes;
 
 ## 4. Priorities and release scope
 
-The ordered phases above define dependency order. Initial work prioritizes Electron architecture/security, SQLite/encrypted credentials, Account Manager/TOTP, and Proxy Manager before importer, media, calendar/approval, queue, scheduler and adapters. History/Analytics, Plugin Manager, Backup/Restore, and UI integration/testing/release follow as specified. Release scope remains subject to plan acceptance and supported OS/architecture decisions.
+The ordered phases above define dependency order. Phase 5 now delivers native listing and content preparation. Initial priorities included Electron architecture/security, SQLite/encrypted credentials, Account Manager/TOTP, and Proxy Manager. History/Analytics, Plugin Manager, Backup/Restore, and UI integration/testing/release follow as specified. Release scope remains subject to plan acceptance and supported OS/architecture decisions.
 
 Proposed navigation and roadmap are listed in Section 2. Do not imply roadmap features are implemented. Keep navigation aligned with actual release scope and mark unfinished destinations as coming soon or omit them.
 

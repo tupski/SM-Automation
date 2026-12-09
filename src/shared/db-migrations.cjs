@@ -81,6 +81,47 @@ const MIGRATIONS = Object.freeze([
       CREATE INDEX proxy_history_account_time_idx ON proxy_connection_history(account_id, checked_at);
       CREATE INDEX proxy_history_status_time_idx ON proxy_connection_history(status, checked_at);
     `
+  }),
+  Object.freeze({
+    version: 3,
+    name: 'phase5-listings-templates-and-drafts',
+    sql: `
+      CREATE TABLE listings (
+        id TEXT PRIMARY KEY,
+        category TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL,
+        price TEXT NOT NULL DEFAULT '',
+        location TEXT NOT NULL DEFAULT '',
+        description TEXT NOT NULL DEFAULT '',
+        media_refs_json TEXT NOT NULL DEFAULT '[]',
+        fields_json TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX listings_title_idx ON listings(title COLLATE NOCASE);
+      CREATE INDEX listings_category_idx ON listings(category COLLATE NOCASE);
+      CREATE TABLE content_templates (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'threads', 'tiktok')),
+        category TEXT NOT NULL DEFAULT '',
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX templates_platform_category_idx ON content_templates(platform, category COLLATE NOCASE);
+      CREATE TABLE content_drafts (
+        id TEXT PRIMARY KEY,
+        listing_id TEXT NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+        template_id TEXT REFERENCES content_templates(id) ON DELETE SET NULL,
+        platform TEXT NOT NULL CHECK (platform IN ('facebook', 'instagram', 'threads', 'tiktok')),
+        body TEXT NOT NULL,
+        missing_variables_json TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX content_drafts_listing_idx ON content_drafts(listing_id, updated_at);
+    `
   })
 ]);
 

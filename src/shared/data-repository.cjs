@@ -78,6 +78,11 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return database.prepare('SELECT id, platform, label, status, created_at, updated_at FROM accounts ORDER BY created_at, id').all();
     }
 
+    function getProfile(accountId) {
+      const row = database.prepare('SELECT id, account_id, display_name, fields_json, updated_at FROM profiles WHERE account_id = ?').get(requireText(accountId, 'accountId'));
+      return row ? { ...row, fields: JSON.parse(row.fields_json) } : null;
+    }
+
     function saveSecret({ id = randomUUID(), ownerType, ownerId, purpose, value }) {
       if (!SECRET_OWNERS.has(ownerType)) throw new TypeError('Invalid secret owner type');
       const owner = requireText(ownerId, 'ownerId');
@@ -208,6 +213,111 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
       return getAccountProxyAssignment(account);
     }
 
+    const listingColumns = 'id, category, title, price, location, description, media_refs_json, fields_json, created_at, updated_at';
+    const templateColumns = 'id, name, platform, category, body, created_at, updated_at';
+    const draftColumns = 'id, listing_id, template_id, platform, body, missing_variables_json, created_at, updated_at';
+
+    function decodeListing(row) {
+      return row ? { ...row, mediaRefs: JSON.parse(row.media_refs_json), fields: JSON.parse(row.fields_json) } : null;
+    }
+    function decodeDraft(row) {
+      return row ? { ...row, missingVariables: JSON.parse(row.missing_variables_json) } : null;
+    }
+    function normalizeListing(input) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Listing details are required');
+      const title = requireText(input.title, 'title', 500);
+      const mediaRefs = input.mediaRefs === undefined ? [] : input.mediaRefs;
+      const fields = input.fields === undefined ? {} : input.fields;
+      if (!Array.isArray(mediaRefs) || mediaRefs.length > 100 || mediaRefs.some((value) => typeof value !== 'string' || value.length > 2048)) throw new TypeError('Media references must be an array of at most 100 strings');
+      if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new TypeError('Listing fields must be an object');
+      return {
+        id: input.id === undefined ? randomUUID() : requireText(input.id, 'id'),
+        category: typeof input.category === 'string' ? input.category.trim().slice(0, 128) : '', title,
+        price: typeof input.price === 'string' || typeof input.price === 'number' ? String(input.price).slice(0, 64) : '',
+        location: typeof input.location === 'string' ? input.location.trim().slice(0, 256) : '',
+        description: typeof input.description === 'string' ? input.description.slice(0, 10000).replace(/<br\s*\/?\s*>/gi, '\n') : '',
+        mediaRefs, fields
+      };
+    }
+    function getListing(id) {
+      return decodeListing(database.prepare(`SELECT ${listingColumns} FROM listings WHERE id = ?`).get(requireText(id, 'id')));
+    }
+    function createListing(input) {
+      const value = normalizeListing(input);
+      const now = clock();
+      database.prepare('INSERT INTO listings(id, category, title, price, location, description, media_refs_json, fields_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(value.id, value.category, value.title, value.price, value.location, value.description, JSON.stringify(value.mediaRefs), JSON.stringify(value.fields), now, now);
+      return getListing(value.id);
+    }
+    function updateListing(input) {
+      const value = normalizeListing(input);
+      const changed = database.prepare('UPDATE listings SET category=?, title=?, price=?, location=?, description=?, media_refs_json=?, fields_json=?, updated_at=? WHERE id=?')
+        .run(value.category, value.title, value.price, value.location, value.description, JSON.stringify(value.mediaRefs), JSON.stringify(value.fields), clock(), value.id);
+      if (!Number(changed.changes)) throw new Error('Listing not found');
+      return getListing(value.id);
+    }
+    function listListings({ query = '', category = '', limit = 500 } = {}) {
+      if (typeof query !== 'string' || query.length > 256 || typeof category !== 'string' || category.length > 128) throw new TypeError('Invalid listing filter');
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new TypeError('Listing limit must be from 1 to 1000');
+      const needle = `%${query.trim().replace(/[\\%_]/g, '\\$&')}%`;
+      const rows = database.prepare(`SELECT ${listingColumns} FROM listings WHERE (? = '' OR title LIKE ? ESCAPE '\\' COLLATE NOCASE OR description LIKE ? ESCAPE '\\' COLLATE NOCASE OR location LIKE ? ESCAPE '\\' COLLATE NOCASE) AND (? = '' OR category = ? COLLATE NOCASE) ORDER BY updated_at DESC, id LIMIT ?`)
+        .all(query.trim(), needle, needle, needle, category.trim(), category.trim(), limit);
+      return rows.map(decodeListing);
+    }
+    function deleteListing(id) { return Number(database.prepare('DELETE FROM listings WHERE id=?').run(requireText(id, 'id')).changes) > 0; }
+    function bulkUpdateListings({ ids, changes }) {
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 500 || !changes || typeof changes !== 'object' || Array.isArray(changes)) throw new TypeError('Invalid bulk listing update');
+      const allowed = new Set(['category', 'price', 'location']);
+      const keys = Object.keys(changes);
+      if (!keys.length || keys.some((key) => !allowed.has(key))) throw new TypeError('Bulk updates support category, price and location');
+      const values = keys.map((key) => String(changes[key]).slice(0, key === 'location' ? 256 : 128));
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const update = database.prepare(`UPDATE listings SET ${keys.map((key) => `${key}=?`).join(', ')}, updated_at=? WHERE id=?`);
+        for (const id of [...new Set(ids)]) update.run(...values, clock(), requireText(id, 'id'));
+        database.exec('COMMIT');
+      } catch (error) { database.exec('ROLLBACK'); throw error; }
+      return listListings({ limit: 1000 }).filter((row) => ids.includes(row.id));
+    }
+    function findDuplicateListing({ title, category = '' }) {
+      const normalized = requireText(title, 'title', 500).trim().toLocaleLowerCase();
+      return decodeListing(database.prepare(`SELECT ${listingColumns} FROM listings WHERE lower(trim(title)) = lower(trim(?)) AND (? = '' OR category = ? COLLATE NOCASE) ORDER BY created_at LIMIT 1`).get(normalized, category, category));
+    }
+    function getTemplate(id) { return database.prepare(`SELECT ${templateColumns} FROM content_templates WHERE id=?`).get(requireText(id, 'id')) ?? null; }
+    function listTemplates({ platform = '', category = '' } = {}) {
+      if (platform && !PLATFORMS.has(platform)) throw new TypeError('Unsupported platform');
+      return database.prepare(`SELECT ${templateColumns} FROM content_templates WHERE (?='' OR platform=?) AND (?='' OR category=? COLLATE NOCASE) ORDER BY platform, category COLLATE NOCASE, name COLLATE NOCASE`).all(platform, platform, category, category);
+    }
+    function saveTemplate(input) {
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Template details are required');
+      if (!PLATFORMS.has(input.platform)) throw new TypeError('Unsupported platform');
+      const id = input.id === undefined ? randomUUID() : requireText(input.id, 'id');
+      const existing = getTemplate(id);
+      const now = clock();
+      const value = { name: requireText(input.name, 'name', 128), platform: input.platform, category: typeof input.category === 'string' ? input.category.trim().slice(0, 128) : '', body: requireText(input.body, 'body', 10000) };
+      if (existing) database.prepare('UPDATE content_templates SET name=?, platform=?, category=?, body=?, updated_at=? WHERE id=?').run(value.name, value.platform, value.category, value.body, now, id);
+      else database.prepare('INSERT INTO content_templates(id, name, platform, category, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, value.name, value.platform, value.category, value.body, now, now);
+      return getTemplate(id);
+    }
+    function deleteTemplate(id) { return Number(database.prepare('DELETE FROM content_templates WHERE id=?').run(requireText(id, 'id')).changes) > 0; }
+    function saveDraft(input) {
+      if (!input || !PLATFORMS.has(input.platform)) throw new TypeError('Unsupported platform');
+      const id = input.id === undefined ? randomUUID() : requireText(input.id, 'id');
+      const listingId = requireText(input.listingId, 'listingId');
+      if (!getListing(listingId)) throw new Error('Listing not found');
+      const body = requireText(input.body, 'body', 10000);
+      const missing = Array.isArray(input.missingVariables) ? input.missingVariables.slice(0, 100) : [];
+      const existing = database.prepare(`SELECT id FROM content_drafts WHERE id=?`).get(id);
+      const now = clock();
+      if (existing) database.prepare('UPDATE content_drafts SET listing_id=?, template_id=?, platform=?, body=?, missing_variables_json=?, updated_at=? WHERE id=?').run(listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), now, id);
+      else database.prepare('INSERT INTO content_drafts(id, listing_id, template_id, platform, body, missing_variables_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, listingId, input.templateId || null, input.platform, body, JSON.stringify(missing), now, now);
+      return decodeDraft(database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE id=?`).get(id));
+    }
+    function listDrafts(listingId) {
+      const rows = listingId ? database.prepare(`SELECT ${draftColumns} FROM content_drafts WHERE listing_id=? ORDER BY updated_at DESC`).all(requireText(listingId, 'listingId')) : database.prepare(`SELECT ${draftColumns} FROM content_drafts ORDER BY updated_at DESC LIMIT 500`).all();
+      return rows.map(decodeDraft);
+    }
+
     function setSetting(key, value) {
       const settingKey = requireText(key, 'key', 128);
       const now = clock();
@@ -223,9 +333,11 @@ function createDataRepository({ DatabaseSync, databasePath, safeStorage, clock =
 
     return Object.freeze({
       schemaVersion: schema.version,
-      createAccount, getAccount, updateAccount, deleteAccount, listAccounts,
+      createAccount, getAccount, updateAccount, deleteAccount, listAccounts, getProfile,
       createProxy, getProxy, listProxies, updateProxy, deleteProxy, setProxyCredential, getProxyCredential,
       assignProxy, getAccountProxyAssignment, listProxyAssignments, updateProxyStatus, recordProxyCheck, listProxyHistory,
+      createListing, getListing, updateListing, deleteListing, listListings, bulkUpdateListings, findDuplicateListing,
+      getTemplate, listTemplates, saveTemplate, deleteTemplate, saveDraft, listDrafts,
       saveSecret, getSecret, deleteSecret, setSetting, getSetting,
       close: () => database.close()
     });

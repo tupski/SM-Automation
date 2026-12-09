@@ -12,6 +12,11 @@ function unavailableAccountsApi() {
   });
 }
 
+function unavailableContentApi() {
+  const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Content management requires desktop SQLite and OS-backed encryption.' }) });
+  return Object.freeze({ getCapabilities: async () => Object.freeze({ ok: true, data: { available: false, reason: 'Browser mode does not expose persistent content storage.' } }), listListings: unavailable, createListing: unavailable, updateListing: unavailable, deleteListing: unavailable, bulkUpdateListings: unavailable, findDuplicateListing: unavailable, previewContent: unavailable, listTemplates: unavailable, saveTemplate: unavailable, deleteTemplate: unavailable, saveDraft: unavailable, listDrafts: unavailable });
+}
+
 function unavailableProxiesApi() {
   const unavailable = async () => Object.freeze({ ok: false, error: Object.freeze({ code: 'UNAVAILABLE', message: 'Operasi proxy memerlukan aplikasi desktop dengan SQLite dan enkripsi OS.' }) });
   return Object.freeze({
@@ -43,8 +48,15 @@ function createDesktopAdapter(api) {
       getHealth: () => api.getHealth()
     }),
     accounts,
-    proxies: createProxyAdapter(api.proxies)
+    proxies: createProxyAdapter(api.proxies),
+    content: createContentAdapter(api.content)
   });
+}
+
+function createContentAdapter(contentApi) {
+  const unavailable = unavailableContentApi();
+  const methods = ['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'previewContent', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'];
+  return Object.freeze(Object.fromEntries(methods.map((method) => [method, typeof contentApi?.[method] === 'function' ? (input) => contentApi[method](input) : unavailable[method]])));
 }
 
 function createProxyAdapter(proxyApi) {
@@ -74,7 +86,8 @@ function createWebAdapter(baseUrl) {
       getHealth: () => read('/api/health')
     }),
     accounts: unavailableAccountsApi(),
-    proxies: unavailableProxiesApi()
+    proxies: unavailableProxiesApi(),
+    content: unavailableContentApi()
   });
 }
 
@@ -111,8 +124,17 @@ export function createAppClient(adapter) {
       beginTotpSetup: (input) => accountCall('beginTotpSetup', input), confirmTotpSetup: (input) => accountCall('confirmTotpSetup', input),
       verifyTotp: (input) => accountCall('verifyTotp', input)
     }),
-    proxies: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'].map((method) => [method, (input) => accountCallProxy(adapter, method, input)])))
+    proxies: Object.freeze(Object.fromEntries(['getCapabilities', 'list', 'create', 'update', 'delete', 'assign', 'unassign', 'listAssignments', 'history', 'test'].map((method) => [method, (input) => accountCallProxy(adapter, method, input)]))),
+    content: Object.freeze(Object.fromEntries(['getCapabilities', 'listListings', 'createListing', 'updateListing', 'deleteListing', 'bulkUpdateListings', 'findDuplicateListing', 'listTemplates', 'saveTemplate', 'deleteTemplate', 'saveDraft', 'listDrafts'].map((method) => [method, (input) => accountCallContent(adapter, method, input)])))
   });
+}
+
+async function accountCallContent(adapter, method, input) {
+  try {
+    const response = await adapter.content[method](input);
+    if (response && typeof response.ok === 'boolean') return response;
+    return Object.freeze({ ok: true, data: response });
+  } catch (error) { return normalizeFailure(error); }
 }
 
 async function accountCallProxy(adapter, method, input) {

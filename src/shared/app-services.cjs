@@ -52,12 +52,66 @@ function codesMatch(expected, supplied) {
   return timingSafeEqual(Buffer.from(expected), Buffer.from(supplied));
 }
 
+const VARIABLE_PATTERN = /\{([a-zA-Z][a-zA-Z0-9_]*)\}/g;
+const KNOWN_VARIABLES = new Set(['kategori', 'judul', 'harga', 'lokasi', 'category', 'title', 'price', 'location', 'telepon', 'nomor_telepon', 'nomor_wa', 'nama_agent', 'nama_agency']);
+
+function requireObject(input, name) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError(`${name} are required`);
+  return input;
+}
+
+function prepareListingInput(input) {
+  requireObject(input, 'Listing details');
+  return {
+    ...input,
+    category: typeof input.category === 'string' ? input.category : '',
+    title: normalizeLabel(input.title),
+    price: input.price === undefined ? '' : String(input.price),
+    location: typeof input.location === 'string' ? input.location : '',
+    description: typeof input.description === 'string' ? input.description.replace(/<br\s*\/?\s*>/gi, '\n') : '',
+    mediaRefs: Array.isArray(input.mediaRefs) ? input.mediaRefs : [],
+    fields: input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields) ? input.fields : {}
+  };
+}
+
+function resolveTemplate(template, listing, profile = {}, defaults = {}, explicit = {}) {
+  if (typeof template !== 'string' || template.length > 10000) throw new TypeError('Template body must be at most 10000 characters');
+  const values = {
+    ...defaults,
+    ...profile,
+    ...listing.fields,
+    category: listing.category, kategori: listing.category,
+    title: listing.title, judul: listing.title,
+    price: listing.price, harga: listing.price,
+    location: listing.location, lokasi: listing.location,
+    ...explicit
+  };
+  const missing = new Set();
+  const body = template.replace(VARIABLE_PATTERN, (token, key) => {
+    if (!KNOWN_VARIABLES.has(key) && !(key in listing.fields) && !(key in profile) && !(key in defaults) && !(key in explicit)) { missing.add(key); return token; }
+    const value = values[key];
+    if (value === undefined || value === null || String(value).trim() === '') { missing.add(key); return token; }
+    return String(value);
+  });
+  return { body, missingVariables: [...missing] };
+}
+
+function formatCurrency(value, currency = 'IDR', locale = 'id-ID') {
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return String(value ?? '');
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 0 }).format(amount);
+}
+
 function createAppServices(runtime = {}) {
   const { name = APP_INFO.name, version = APP_INFO.version, health = 'healthy' } = runtime;
   const repository = runtime.repository || null;
   const available = Boolean(repository && runtime.secureStorageAvailable === true);
   function requireAccounts() {
     if (!available) throw new Error(runtime.unavailableMessage || 'Account storage unavailable. Use desktop app with secure storage enabled.');
+  }
+  function requireContent() {
+    requireAccounts();
+    if (!repository || typeof repository.createListing !== 'function') throw new Error('Listing storage unavailable.');
   }
   return Object.freeze({
     getInfo: async () => normalizeResult({ name, version }),
@@ -113,10 +167,66 @@ function createAppServices(runtime = {}) {
         if (!secret) throw new Error('TOTP is not configured for this account');
         return normalizeResult({ valid: codesMatch(generateTotp(secret), input.code) });
       } catch (error) { return normalizeFailure(error); }
+    },
+    getContentCapabilities: async () => normalizeResult({ available: Boolean(available && repository && typeof repository.createListing === 'function'), reason: available && repository?.createListing ? null : 'Content storage requires desktop SQLite and OS-backed encryption.' }),
+    listListings: async (filters) => {
+      try { requireContent(); return normalizeResult(repository.listListings(filters || {})); } catch (error) { return normalizeFailure(error); }
+    },
+    createListing: async (input) => {
+      try { requireContent(); return normalizeResult(repository.createListing(prepareListingInput(input))); } catch (error) { return normalizeFailure(error); }
+    },
+    updateListing: async (input) => {
+      try { requireContent(); return normalizeResult(repository.updateListing(prepareListingInput(input))); } catch (error) { return normalizeFailure(error); }
+    },
+    deleteListing: async (input) => {
+      try { requireContent(); return normalizeResult({ deleted: repository.deleteListing(input?.id) }); } catch (error) { return normalizeFailure(error); }
+    },
+    bulkUpdateListings: async (input) => {
+      try { requireContent(); return normalizeResult(repository.bulkUpdateListings(input)); } catch (error) { return normalizeFailure(error); }
+    },
+    findDuplicateListing: async (input) => {
+      try { requireContent(); return normalizeResult(repository.findDuplicateListing(input)); } catch (error) { return normalizeFailure(error); }
+    },
+    listTemplates: async (filters) => {
+      try { requireContent(); return normalizeResult(repository.listTemplates(filters || {})); } catch (error) { return normalizeFailure(error); }
+    },
+    saveTemplate: async (input) => {
+      try { requireContent(); return normalizeResult(repository.saveTemplate(input)); } catch (error) { return normalizeFailure(error); }
+    },
+    deleteTemplate: async (input) => {
+      try { requireContent(); return normalizeResult({ deleted: repository.deleteTemplate(input?.id) }); } catch (error) { return normalizeFailure(error); }
+    },
+    previewContent: async (input) => {
+      try { requireContent(); return normalizeResult(prepareContent(input, repository)); } catch (error) { return normalizeFailure(error); }
+    },
+    saveContentDraft: async (input) => {
+      try { requireContent(); return normalizeResult(repository.saveDraft(prepareContent(input, repository))); } catch (error) { return normalizeFailure(error); }
+    },
+    listContentDrafts: async (input) => {
+      try { requireContent(); return normalizeResult(repository.listDrafts(input?.listingId)); } catch (error) { return normalizeFailure(error); }
     }
   });
 }
 
+function prepareContent(input, repository) {
+  requireObject(input, 'Content preview details');
+  const listing = repository.getListing(input.listingId);
+  if (!listing) throw new Error('Listing not found');
+  const platform = input.platform;
+  if (!SUPPORTED_PLATFORMS.has(platform)) throw new TypeError('Unsupported platform');
+  const template = input.templateId ? repository.getTemplate(input.templateId) : null;
+  if (input.templateId && !template) throw new Error('Template not found');
+  if (template && template.platform !== platform) throw new Error('Template platform does not match selected platform');
+  const account = input.accountId ? repository.getAccount(input.accountId) : null;
+  if (input.accountId && !account) throw new Error('Account not found');
+  const profile = account ? repository.getProfile?.(account.id) || {} : {};
+  const defaults = repository.getSetting('contentDefaults') || {};
+  const source = typeof input.body === 'string' ? input.body : template?.body;
+  if (typeof source !== 'string') throw new TypeError('Template body is required');
+  const listingWithFormat = { ...listing, price: input.currency ? formatCurrency(listing.price, input.currency, input.locale || 'id-ID') : listing.price };
+  return { listingId: listing.id, templateId: template?.id || null, platform, ...resolveTemplate(source, listingWithFormat, profile.fields || profile, defaults, input.values || {}) };
+}
+
 function normalizeServiceFailure(error) { return normalizeFailure(error); }
 
-module.exports = Object.freeze({ createAppServices, normalizeServiceFailure, generateTotp, createTotpSecret, decodeBase32 });
+module.exports = Object.freeze({ createAppServices, normalizeServiceFailure, generateTotp, createTotpSecret, decodeBase32, resolveTemplate, formatCurrency });

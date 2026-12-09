@@ -5,7 +5,7 @@ Aplikasi desktop berbasis Electron untuk mengelola metadata akun pada empat plat
 ## Setup berdasarkan repo
 
 1. Siapkan Node.js dan npm di Windows. Repo tidak menetapkan versi Node.js di manifest; versi host yang cocok belum diuji.
-2. Gunakan dependensi yang sudah tersedia. Lockfile v3 mengunci Electron 28.3.3, SheetJS `xlsx` 0.18.5, dan electron-builder 24.13.3 ([manifest](package.json), [lockfile](package-lock.json)).
+2. Gunakan dependensi yang sudah tersedia. Lockfile v3 mengunci Electron 28.3.3 dan electron-builder 24.13.3; manifest masih memuat legacy `xlsx`, tidak digunakan Phase 5 ([manifest](package.json), [lockfile](package-lock.json)).
 3. Desktop: `npm start` memilih entry point `src/main/index.cjs` dan shell `src/renderer/index.html`. Electron runtime belum tervalidasi pada host ini. Phase 2 mencari `node:sqlite` dan menonaktifkan persistence bila driver tidak ada; Electron 28 belum punya driver tervalidasi, jadi production DB persistence tidak tersedia dan tidak boleh diasumsikan.
 4. Browser lokal: set `PORT` ke integer 1..65535, lalu jalankan `npm run web`. Server bind hanya ke `127.0.0.1`; port terpakai menghasilkan error `EADDRINUSE`, tanpa fallback.
 5. API read-only: `GET /api/health`, `GET /api/app-info`, `GET /api/version`. API memeriksa `Host`, mewajibkan Origin same-origin atau Fetch Metadata `same-origin`, tidak mengaktifkan CORS, dan tidak menyediakan endpoint mutasi.
@@ -61,6 +61,10 @@ Migration v1 creates core account/session/profile/proxy/assignment/history/setti
 
 Accounts view stores platform and label metadata for Facebook, Instagram, Threads and TikTok. Passwords are not collected or persisted. TOTP setup generates a Base32 secret in the privileged process, returns it to renderer only for explicit enrollment, and stores it encrypted with Electron safeStorage after code verification. TOTP uses RFC 6238, six digits, 30-second period and HMAC-SHA1; no login automation or challenge bypass exists. Account records, generic status, and logs omit secrets and OTPs. Browser mode reports unavailable and disables data operations because OS-backed encryption is absent. Electron database and safeStorage runtime compatibility remain unverified on this host.
 
-## Migrasi berikutnya
+## Implementasi Phase 5: Listing dan Content Management
 
-Migrasikan workflow satu per satu melalui service main-process dan IPC sempit setelah kontrak, izin, session effects, data migration, dan parity checks ditinjau. Implementasi UI Phase 4 hanya mencakup Proxy Manager. Packaged Electron, full GUI click-through, HTTPS certificate fixture dan pengujian proxy nyata masih belum tervalidasi. Backup/restore dan legacy data import tetap di luar cakupan ini. Implementasi berhenti pada Phase 4; legacy files tetap tersedia sampai tiap alur punya dependency/regression evidence dan removal tervalidasi.
+Migration v3 menambah tabel listings, content_templates, dan content_drafts. Repository menyediakan listing CRUD, pencarian judul/deskripsi/lokasi, filter kategori, deteksi duplikasi berdasarkan judul dan kategori, serta bulk update kategori, harga dan lokasi. Template tersimpan per platform dan kategori. Resolusi variabel memakai nilai listing dahulu, lalu profil akun/agen, kemudian pengaturan aplikasi; token hilang atau tidak dikenal tetap tampak dan dilaporkan. Deskripsi menormalkan `<br>` menjadi baris baru. Preview harga dapat diformat sebagai mata uang. Variasi Facebook, Instagram, Threads dan TikTok tersimpan sebagai draft saja. `mediaRefs` berisi path atau ID referensi, tanpa menyalin file.
+
+Browser adapter menyatakan kapabilitas persistence tidak tersedia. Localhost server tetap metadata-only; desktop preload dan IPC memvalidasi pengirim dan payload objek. Excel dan dependency XLSX tidak dipakai oleh Phase 5 ini. Alur proxy dan runtime adapter yang telah ada tetap dipertahankan.
+
+`npm run check:phase5` menguji migrasi dan perilaku Phase 5 menggunakan Node `node:sqlite` dan safeStorage fixture. Phase 2–4 checks tetap dijalankan sebagai regresi. Electron 28 packaged runtime, GUI click-through penuh, dan kompatibilitas SQLite production masih belum terverifikasi. Implementasi berhenti pada Phase 5; Phase 6 belum dimulai.
