@@ -84,7 +84,7 @@ async function main() {
     let now = '2026-01-01T00:00:00.000Z';
     repository = createDataRepository({ DatabaseSync, databasePath, safeStorage: createSafeStorage(), clock: () => now });
     const services = createProxyServices({ repository, secureStorageAvailable: true, timeoutMs: DEFAULT_TIMEOUT_MS, probe: async () => {} });
-    assert.equal(repository.schemaVersion, 2);
+    assert.equal(repository.schemaVersion, 5);
     const account = repository.createAccount({ platform: 'instagram', label: 'Fixture account' });
     const sentinel = 'proxy-password-sentinel-never-store-plaintext';
     const created = await services.create({ label: 'Loopback', protocol: 'http', host: '127.0.0.1', port: 8080, username: 'fixture-user', password: sentinel });

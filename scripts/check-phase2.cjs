@@ -25,9 +25,9 @@ function run() {
   let reopened;
   try {
     rawDb = new DatabaseSync(databasePath);
-    assert.equal(applyMigrations(rawDb).version, 2);
-    assert.equal(applyMigrations(rawDb).version, 2);
-    assert.equal(rawDb.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 2);
+    assert.equal(applyMigrations(rawDb).version, 5);
+    assert.equal(applyMigrations(rawDb).version, 5);
+    assert.equal(rawDb.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 5);
     rawDb.close();
 
     const sentinel = 'phase2-secret-sentinel-never-store-plaintext';

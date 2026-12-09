@@ -19,7 +19,7 @@ async function run() {
   const databasePath = path.join(directory, 'app.sqlite');
   const repository = createDataRepository({ DatabaseSync, databasePath, safeStorage: createSafeStorage() });
   try {
-    assert.equal(repository.schemaVersion, 3);
+    assert.equal(repository.schemaVersion, 5);
     const services = createAppServices({ repository, secureStorageAvailable: true });
     const listingResult = await services.createListing({ title: 'Apartment 2 BR', category: 'Apartment', price: '1250000000', location: 'Jakarta', description: 'Near station<br>Ready now', mediaRefs: ['media:photo-1'] });
     assert.equal(listingResult.ok, true);

@@ -19,7 +19,7 @@ assert.match(main, /setPermissionRequestHandler\([\s\S]*callback\(false\)/);
 assert.match(main, /setPermissionCheckHandler\(\(\) => false\)/);
 assert.match(main, /Unauthorized IPC sender/);
 assert.doesNotMatch(preload, /send\s*\(|on\s*\(|removeAllListeners|invoke\([^'"`]/);
-assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 21);
+assert.equal((preload.match(/ipcRenderer\.invoke\(/g) || []).length, 40);
 assert.match(html, /default-src 'self'/);
 assert.match(html, /frame-src 'none'/);
 assert.match(html, /Coming soon/);
