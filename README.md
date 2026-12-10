@@ -9,6 +9,14 @@ Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform,
 3. `npm start` menjalankan Electron dan membuka [`index.html`](index.html) lewat [`main.js`](main.js:6). Saat mulai, aplikasi dapat mengakses CDN ([`index.html`](index.html:9)), membuka Marketplace ([`index.html`](index.html:5371), [`index.html`](index.html:1883)), dan menulis berkas preload sementara ([`index.html`](index.html:1797)). Startup ini bukan verifikasi offline.
 4. Simpan workbook operasional dan foto rujukannya secara lokal. [Template posting](treepark%20BSD%20SM.xlsx) tetap diabaikan Git: belum ada bukti aman dibagikan atau wajib menjadi aset repo. Gunakan fixture sintetis untuk pengujian bersama.
 
+## Listing Manager
+
+Workspace kini menyediakan navigasi Layar Browser, Data Listing, Media Library, dan Pengaturan. Listing mendukung CRUD, pencarian/filter, pemilihan massal, import/export workbook, pemilihan media, dan pemetaan ke form Marketplace atau antrean Carousell legacy. Integrasi Carousell dipertahankan hanya sesuai permintaan tugas ini; statusnya tetap di luar platform target jangka panjang dalam `AGENTS.md`.
+
+Media Library menyimpan metadata dan gambar inline di bawah `userData/media-library`; referensi thumbnail cache dihapus sesudah metadata baru berhasil dipasang. File gambar asli yang dipilih dari disk tetap menjadi referensi saja dan tidak dihapus saat entri media dihapus. Backup JSON menyertakan metadata dan path lokal, tetapi mengecualikan payload gambar cache (`thumb` dan `dataUrl`), sehingga restore mewajibkan media dimasukkan atau dipilih ulang. Restore memvalidasi data sebelum mengubah store, menawarkan merge/replace, dan melaporkan kegagalan rollback.
+
+Penyimpanan listing menolak mutasi in-memory ketika penulisan localStorage gagal. Pesan error tersedia pada halaman listing. Media IPC memakai API preload terbatas saat Node integration aktif untuk mempertahankan workflow legacy. Ini bukan batas keamanan akhir: perubahan ke `contextIsolation` memerlukan migrasi semua panggilan Node renderer dan pengujian webview/session sebelum perubahan.
+
 ## Perilaku yang teramati
 
 - Proses utama memuat HTML lokal dengan integrasi Node aktif, isolasi konteks nonaktif, dan webview aktif. Ini memperbesar dampak injeksi di renderer, terutama dengan dependensi skrip eksternal ([konfigurasi](main.js#L13-L20)).
@@ -18,6 +26,10 @@ Aplikasi desktop warisan berbasis Electron untuk mengelola sesi lintas platform,
 - Antrean Marketplace hanya mengambil baris dengan judul **dan** harga. Layar yang belum login tidak dijamin dilewati: antrean memanggil penantian kesiapan tanpa batas waktu, sehingga bisa tertahan ([`index.html`](index.html:4054), [`index.html`](index.html:1324), [`index.html`](index.html:4076)).
 - Tab yang didefinisikan: Facebook, WhatsApp 1, WhatsApp 2, TikTok, Instagram, Threads, myBCA, Laporan, Meta Biz, dan Carousell ([`index.html`](index.html:5381)). Carousell punya panel dan impor Excel untuk iklan; tindak lanjut WhatsApp punya importer sendiri. Kontrak workbook listing Marketplace tidak otomatis berlaku untuk alur tersebut ([`index.html`](index.html:5903), [`index.html`](index.html:6009), [`index.html`](index.html:6968)).
 - Laporan punya jalur pengiriman tersendiri. Status sinkron di UI tidak membuktikan data sampai ke Google Sheets ([`index.html`](index.html:7473), [`index.html`](index.html:7482)).
+
+### Backup media
+
+Backup tidak membawa payload gambar cache. Restore memulihkan metadata dan referensi path lokal, lalu pengguna harus memasukkan atau memilih ulang media sebelum workflow yang membutuhkan gambar dijalankan.
 
 ### Kontrak template listing
 

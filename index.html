@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
   <style>
+    .hidden { display: none !important; }
+
     body {
       background-color: #0d1b2a;
       font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
@@ -167,212 +169,261 @@
       background: #415a77;
       border-radius: 4px;
     }
+
+    /* ===== SIDEBAR COLLAPSE & WORKSPACE UI ===== */
+    #main-sidebar {
+      transition: width 0.18s ease, padding 0.18s ease;
+    }
+    #main-sidebar.sb-collapsed {
+      width: 64px !important;
+      min-width: 64px;
+      max-width: 64px;
+      padding: 10px 8px !important;
+      overflow-x: hidden;
+    }
+    #main-sidebar.sb-collapsed > div:first-child,
+    #main-sidebar.sb-collapsed #ws-nav {
+      min-width: 0;
+      width: 100%;
+    }
+    #main-sidebar.sb-collapsed .sb-hide-collapsed,
+    #main-sidebar.sb-collapsed #pf-tools,
+    #main-sidebar.sb-collapsed #fb-groups-bar,
+    #main-sidebar.sb-collapsed #popout-row,
+    #main-sidebar.sb-collapsed #bot-pill {
+      display: none !important;
+    }
+    #main-sidebar.sb-collapsed #ws-nav button {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    #main-sidebar.sb-collapsed #platform-tabs,
+    #main-sidebar.sb-collapsed #sb-sec-body-accounts {
+      display: none !important;
+    }
+
+    button, a[href], summary, select, input[type="checkbox"], input[type="radio"], label[for] { cursor: pointer; }
+    button:disabled, select:disabled, input:disabled { cursor: not-allowed; }
+    :focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+    @media (max-width: 760px) {
+      body { height: 100dvh; }
+      #main-sidebar { width: 64px !important; padding: 10px 8px !important; }
+      #main-sidebar .sb-hide-collapsed, #main-sidebar #pf-tools, #main-sidebar #fb-groups-bar,
+      #main-sidebar #popout-row, #main-sidebar #bot-pill, #main-sidebar #platform-tabs,
+      #main-sidebar #sb-sec-body-accounts { display: none !important; }
+      #ws-nav button { min-height: 44px; justify-content: center; padding: 0; }
+      #ws-nav .sb-hide-collapsed { display: none; }
+      #main-sidebar { position: relative; z-index: 40; }
+      #listings-page, #media-page, #settings-page { min-width: 0; }
+      #listings-page > div, #media-page > div, #settings-page > div { padding-left: 12px; padding-right: 12px; }
+      #listings-page .overflow-auto { padding: 12px; }
+      #listings-page table { min-width: 760px; }
+      #listings-page .overflow-auto > div { overflow-x: auto; }
+      #med-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
   </style>
 </head>
 <body class="flex h-screen text-slate-100 select-none">
 
-  <aside id="main-sidebar" class="w-80 bg-slate-900 border-r border-slate-800 flex flex-col p-4 shrink-0 justify-between">
-    <div class="space-y-4 overflow-y-auto max-h-[calc(100vh-80px)] pr-1">
-      <div class="flex items-center space-x-3 pb-3 border-b border-slate-800">
-        <div class="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-lg">
-          f
+  <aside id="main-sidebar" class="w-80 bg-slate-900 border-r border-slate-800 flex flex-col p-3.5 shrink-0 justify-between">
+    <div class="space-y-3 overflow-y-auto max-h-[calc(100vh-70px)] pr-1">
+      <div class="flex items-center justify-between pb-2.5 border-b border-slate-800 gap-2">
+        <div class="flex items-center space-x-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white text-lg shrink-0">
+            f
+          </div>
+          <div class="sb-hide-collapsed min-w-0">
+            <h1 class="font-bold text-sm text-white truncate">FB LITE MULTI-GRID</h1>
+            <p class="text-[10px] text-blue-400 truncate">Persistent Session Manager</p>
+          </div>
         </div>
-        <div>
-          <h1 class="font-bold text-sm text-white">FB LITE MULTI-GRID</h1>
-          <p class="text-[10px] text-blue-400">Persistent Session Manager</p>
-        </div>
+        <button id="sb-collapse-btn" type="button" onclick="SMWorkspace.toggleSidebarCollapse()" title="Lipat / Buka Sidebar" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs shrink-0 transition">
+          <i id="sb-collapse-icon" class="fa-solid fa-angles-left"></i>
+        </button>
       </div>
 
-      <div class="bg-slate-800/60 p-3 rounded-lg border border-slate-700">
-        <button onclick="openGroupDesktopPage()" class="w-full bg-purple-600 hover:bg-purple-500 text-white text-xs py-2.5 rounded-lg font-bold shadow transition flex items-center justify-center gap-2">
-          <i class="fa-solid fa-window-maximize"></i> Buka Halaman Share Grup Desktop
+      <!-- Navigasi Workspace Utama -->
+      <nav id="ws-nav" class="grid grid-cols-1 gap-1 bg-slate-950/60 p-1.5 rounded-xl border border-slate-800">
+        <button id="ws-nav-browser" type="button" aria-label="Layar Browser" onclick="SMWorkspace.setWorkspaceView('browser')" title="Layar Browser" class="flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition bg-blue-600 text-white shadow">
+          <span class="flex items-center gap-2"><i aria-hidden="true" class="fa-solid fa-table-cells w-4 text-center"></i><span class="sb-hide-collapsed">Layar Browser</span></span>
         </button>
-        <button onclick="openInboxPage()" class="w-full mt-2 bg-sky-600 hover:bg-sky-500 text-white text-xs py-2.5 rounded-lg font-bold shadow transition flex items-center justify-center gap-2">
+        <button id="ws-nav-listings" type="button" aria-label="Data Listing" onclick="SMWorkspace.setWorkspaceView('listings')" title="Data Listing" class="flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-800/70 text-slate-300 hover:bg-slate-800">
+          <span class="flex items-center gap-2"><i class="fa-solid fa-rectangle-list w-4 text-center text-amber-400"></i><span class="sb-hide-collapsed">Data Listing</span></span>
+          <span id="ws-badge-listings" class="sb-hide-collapsed text-[10px] px-1.5 py-0.5 rounded-full bg-slate-900 text-amber-300 font-bold">0</span>
+        </button>
+        <button id="ws-nav-media" type="button" aria-label="Media Library" onclick="SMWorkspace.setWorkspaceView('media')" title="Media Library" class="flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-800/70 text-slate-300 hover:bg-slate-800">
+          <span class="flex items-center gap-2"><i class="fa-solid fa-photo-film w-4 text-center text-sky-400"></i><span class="sb-hide-collapsed">Media Library</span></span>
+          <span id="ws-badge-media" class="sb-hide-collapsed text-[10px] px-1.5 py-0.5 rounded-full bg-slate-900 text-sky-300 font-bold">0</span>
+        </button>
+        <button id="ws-nav-settings" type="button" onclick="SMWorkspace.setWorkspaceView('settings')" title="Pengaturan &amp; Operasi" class="flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold transition bg-slate-800/70 text-slate-300 hover:bg-slate-800">
+          <span class="flex items-center gap-2"><i class="fa-solid fa-sliders w-4 text-center text-emerald-400"></i><span class="sb-hide-collapsed">Pengaturan</span></span>
+        </button>
+      </nav>
+
+      <div class="sb-hide-collapsed bg-slate-800/60 p-2.5 rounded-lg border border-slate-700">
+        <button onclick="openGroupDesktopPage()" class="w-full bg-purple-600 hover:bg-purple-500 text-white text-xs py-2 rounded-lg font-bold shadow transition flex items-center justify-center gap-2">
+          <i class="fa-solid fa-window-maximize"></i> Share Grup Desktop
+        </button>
+        <button onclick="openInboxPage()" class="w-full mt-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs py-2 rounded-lg font-bold shadow transition flex items-center justify-center gap-2">
           <i class="fa-solid fa-inbox"></i> Inbox Terpadu + Auto Balas
         </button>
       </div>
 
-      <div class="bg-slate-800/60 p-3 rounded-lg border border-slate-700">
-        <label class="block text-xs font-semibold text-slate-300 mb-1">Zoom Halaman Semua Layar</label>
-        <div class="flex items-center gap-1.5">
-          <button onclick="changeZoom(-0.1)" title="Perkecil" class="bg-slate-700 hover:bg-slate-600 text-white text-xs w-9 py-1.5 rounded font-bold"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
-          <span id="zoom-label" class="flex-1 text-center text-xs font-bold text-amber-400">100%</span>
-          <button onclick="changeZoom(0.1)" title="Perbesar" class="bg-slate-700 hover:bg-slate-600 text-white text-xs w-9 py-1.5 rounded font-bold"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
-          <button onclick="changeZoom(0, true)" title="Reset 100%" class="bg-slate-700 hover:bg-slate-600 text-white text-[10px] px-2 py-1.5 rounded font-bold">Reset</button>
+      <div class="bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
+        <button type="button" onclick="SMWorkspace.toggleSidebarSection('accounts')" class="sb-hide-collapsed w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-slate-200 hover:bg-slate-800 transition">
+          <span><i class="fa-solid fa-display mr-1.5 text-blue-400"></i>Akun &amp; Zoom Layar</span>
+          <i id="sb-sec-chev-accounts" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
+        </button>
+        <div id="sb-sec-body-accounts" class="px-3 pb-3 space-y-2.5 border-t border-slate-700/60 pt-2">
+          <div>
+            <label class="block text-[11px] font-semibold text-slate-300 mb-1">Tambah Layar Akun Baru</label>
+            <div class="flex gap-2">
+              <input type="text" id="new-acc-name" placeholder="Nama Akun (misal: Akun 1)" class="w-full bg-slate-950 text-white text-xs px-2.5 py-1.5 rounded border border-slate-700 focus:outline-none focus:border-blue-500">
+              <button onclick="addNewAccountFromInput()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1.5 rounded font-semibold transition">
+                <i class="fa-solid fa-plus"></i>
+              </button>
+            </div>
+            <p class="text-[10px] text-slate-400 mt-1">Sesi/login disimpan permanen per layar ID.</p>
+          </div>
+          <div class="pt-1 border-t border-slate-700/50">
+          </div>
         </div>
-        <p class="text-[10px] text-slate-500 mt-1">Tahan Ctrl + scroll di area layar untuk zoom cepat.</p>
-      </div>
-
-      <div class="bg-slate-800/60 p-3 rounded-lg border border-slate-700">
-        <label class="block text-xs font-semibold text-slate-300 mb-1">Tambah Layar Akun Baru</label>
-        <div class="flex gap-2 mb-2">
-          <input type="text" id="new-acc-name" placeholder="Nama Akun (misal: Akun 1)" class="w-full bg-slate-950 text-white text-xs px-2.5 py-1.5 rounded border border-slate-700 focus:outline-none focus:border-blue-500">
-          <button onclick="addNewAccountFromInput()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1.5 rounded font-semibold transition">
-            <i class="fa-solid fa-plus"></i>
-          </button>
-        </div>
-        <p class="text-[10px] text-slate-400">Sesi/login disimpan permanen per layar ID.</p>
-      </div>
-
-      <div class="bg-slate-800/60 p-3 rounded-lg border border-slate-700 space-y-2">
-        <p class="text-xs font-bold text-amber-400 uppercase tracking-wider">Import Excel & Tombol Next</p>
-       
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Pilih File Excel (.xlsx / .xls)</label>
-          <input type="file" id="excel-file-input" accept=".xlsx, .xls" onchange="handleExcelUpload(event)" class="w-full bg-slate-950 text-white text-[10px] px-2 py-1 rounded border border-slate-700 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
-        </div>
-
-        <div class="flex items-center justify-between bg-slate-950 px-2.5 py-1.5 rounded border border-slate-700 text-xs">
-          <span class="text-slate-400 text-[11px]">Baris Excel:</span>
-          <span id="excel-status-info" class="font-bold text-amber-400">Belum ada file</span>
-        </div>
-
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Mode proses baris Excel</label>
-          <select id="excel-mode" onchange="renderPhotoPreview()" class="w-full bg-slate-950 text-white text-[11px] px-2 py-1.5 rounded border border-slate-700">
-            <option value="all">Otomatis: tiap layar memproses semua baris (1 → akhir)</option>
-            <option value="split">Otomatis: baris dibagi antar layar (tiap baris 1 layar)</option>
-            <option value="manual">Manual: pakai isi form saat ini (1 iklan per layar)</option>
-          </select>
-          <p class="text-[10px] text-slate-500 mt-0.5">Semua layar berjalan serentak, mulai dari baris yang sedang tampil (awalnya baris 1).</p>
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button onclick="prevExcelRow()" class="w-1/3 bg-slate-700 hover:bg-slate-600 text-white text-xs py-1.5 rounded font-semibold transition flex items-center justify-center gap-1">
-            <i class="fa-solid fa-chevron-left"></i> Prev
-          </button>
-          <button onclick="nextExcelRow()" class="w-2/3 bg-amber-600 hover:bg-amber-500 text-white text-xs py-1.5 rounded font-bold shadow transition flex items-center justify-center gap-1">
-            Next Data <i class="fa-solid fa-chevron-right"></i>
-          </button>
+        <div class="px-2.5 pb-2.5 space-y-1.5 border-t border-slate-700/60 pt-2">
+          <label class="block text-[11px] font-semibold text-slate-300">Zoom Semua Layar</label>
+          <div class="flex items-center gap-1.5">
+            <button onclick="changeZoom(-0.1)" title="Perkecil" class="bg-slate-700 hover:bg-slate-600 text-white text-xs w-9 py-1 rounded font-bold"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+            <span id="zoom-label" class="flex-1 text-center text-xs font-bold text-amber-400">100%</span>
+            <button onclick="changeZoom(0.1)" title="Perbesar" class="bg-slate-700 hover:bg-slate-600 text-white text-xs w-9 py-1 rounded font-bold"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+            <button onclick="changeZoom(0, true)" title="Reset 100%" class="bg-slate-700 hover:bg-slate-600 text-white text-[10px] px-2 py-1 rounded font-bold">Reset</button>
+          </div>
         </div>
       </div>
 
-      <div class="bg-slate-800/60 p-3 rounded-lg border border-slate-700 space-y-2">
-        <p class="text-xs font-bold text-blue-400 uppercase tracking-wider">Form Post Marketplace</p>
-       
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Kategori Target</label>
-          <select id="post-category" class="w-full bg-slate-950 text-white text-xs px-2 py-1.5 rounded border border-slate-700">
-            <option value="Persewaan">Persewaan</option>
-            <option value="Jual rumah">Jual rumah</option>
-            <option value="Kendaraan">Kendaraan</option>
-            <option value="Mebel">Mebel</option>
-            <option value="Elektronik & komputer">Elektronik & komputer</option>
-          </select>
-        </div>
+      <div class="sb-hide-collapsed bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
+        <button type="button" onclick="SMWorkspace.toggleSidebarSection('excel')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-amber-400 hover:bg-slate-800 transition">
+          <span><i class="fa-solid fa-file-excel mr-1.5"></i>Import Excel (Opsional)</span>
+          <i id="sb-sec-chev-excel" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
+        </button>
+        <div id="sb-sec-body-excel" class="px-3 pb-3 space-y-2 border-t border-slate-700/60 pt-2">
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Pilih File Excel (.xlsx / .xls)</label>
+            <input type="file" id="excel-file-input" accept=".xlsx, .xls" onchange="handleExcelUpload(event)" class="w-full bg-slate-950 text-white text-[10px] px-2 py-1 rounded border border-slate-700 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
+          </div>
 
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Apa yang Anda jual?</label>
-          <input type="text" id="post-title" placeholder="Sewa Apartemen Tangerang..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
-        </div>
+          <div class="flex items-center justify-between bg-slate-950 px-2.5 py-1.5 rounded border border-slate-700 text-xs">
+            <span class="text-slate-400 text-[11px]">Baris / Antrean:</span>
+            <span id="excel-status-info" class="font-bold text-amber-400">Belum ada file</span>
+          </div>
 
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Harga (Rp)</label>
-          <input type="text" id="post-price" inputmode="numeric" autocomplete="off" placeholder="1500000" class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
-        </div>
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Mode proses baris</label>
+            <select id="excel-mode" onchange="renderPhotoPreview()" class="w-full bg-slate-950 text-white text-[11px] px-2 py-1.5 rounded border border-slate-700">
+              <option value="all">Otomatis: tiap layar memproses semua baris (1 → akhir)</option>
+              <option value="split">Otomatis: baris dibagi antar layar (tiap baris 1 layar)</option>
+              <option value="manual">Manual: pakai isi form saat ini (1 iklan per layar)</option>
+            </select>
+          </div>
 
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Lokasi Target</label>
-          <div class="flex gap-1.5">
-            <input type="text" id="post-location" placeholder="Tangerang / Jakarta..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
-            <button onclick="updateLocationAllBrowsers()" title="Set Lokasi Ke Semua Layar" class="bg-amber-600 hover:bg-amber-500 text-white text-xs px-2.5 py-1 rounded font-semibold transition shrink-0 flex items-center gap-1">
-              <i class="fa-solid fa-location-dot"></i> Set All
+          <div class="flex gap-2 pt-1">
+            <button onclick="prevExcelRow()" class="w-1/3 bg-slate-700 hover:bg-slate-600 text-white text-xs py-1.5 rounded font-semibold transition flex items-center justify-center gap-1">
+              <i class="fa-solid fa-chevron-left"></i> Prev
+            </button>
+            <button onclick="nextExcelRow()" class="w-2/3 bg-amber-600 hover:bg-amber-500 text-white text-xs py-1.5 rounded font-bold shadow transition flex items-center justify-center gap-1">
+              Next Data <i class="fa-solid fa-chevron-right"></i>
             </button>
           </div>
         </div>
+      </div>
 
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Keterangan</label>
-          <textarea id="post-desc" rows="3" placeholder="Fasilitas lengkap, AC, Wifi..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700"></textarea>
-        </div>
-
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Pilih Foto Produk</label>
-          <input type="file" id="post-photos" multiple accept="image/*" class="w-full bg-slate-950 text-white text-[10px] px-2 py-1 rounded border border-slate-700 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
-          <div id="excel-photo-preview" class="mt-1.5 space-y-1.5 text-[10px] text-slate-300 max-h-72 overflow-y-auto empty:hidden"></div>
-        </div>
-
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Kecepatan Bot (ketikan &amp; proses seperti manusia)</label>
-          <div class="grid grid-cols-3 gap-1">
-            <button type="button" id="speed-btn-lambat" onclick="setSpeedMode('lambat')" class="text-[11px] py-1 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Lambat</button>
-            <button type="button" id="speed-btn-sedang" onclick="setSpeedMode('sedang')" class="text-[11px] py-1 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Sedang</button>
-            <button type="button" id="speed-btn-cepat" onclick="setSpeedMode('cepat')" class="text-[11px] py-1 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Cepat</button>
-          </div>
-        </div>
-
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Mode Pengetikan</label>
-          <div class="grid grid-cols-2 gap-1">
-            <button type="button" id="typing-btn-manusia" onclick="setTypingMode('manusia')" class="text-[11px] py-1 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400"><i class="fa-regular fa-keyboard mr-1"></i>Pengetikan Manusia</button>
-            <button type="button" id="typing-btn-tempel" onclick="setTypingMode('tempel')" class="text-[11px] py-1 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400"><i class="fa-regular fa-paste mr-1"></i>Mode Tempel</button>
-          </div>
-          <p id="typing-mode-hint" class="text-[10px] text-slate-500 mt-1 leading-snug"></p>
-        </div>
-
-        <div id="led-panel" class="bg-slate-950/60 border border-slate-800 rounded p-2 space-y-2">
-          <div class="flex items-center justify-between">
-            <label class="text-[11px] text-slate-300 font-semibold"><i class="fa-solid fa-lightbulb mr-1 text-amber-300"></i> LED Tepi Layar</label>
-            <button type="button" id="led-sw-power" class="led-switch" onclick="ledToggle('on')" title="LED ON / OFF"></button>
-          </div>
-          <div id="led-options" class="space-y-2">
+      <div class="sb-hide-collapsed bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
+        <button type="button" onclick="SMWorkspace.toggleSidebarSection('marketplace')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-blue-400 hover:bg-slate-800 transition">
+          <span><i class="fa-solid fa-shop mr-1.5"></i>Form Post Marketplace</span>
+          <i id="sb-sec-chev-marketplace" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
+        </button>
+        <div id="sb-sec-body-marketplace" class="px-3 pb-3 space-y-2 border-t border-slate-700/60 pt-2">
+          <div class="bg-slate-950/70 p-2 rounded border border-slate-800 space-y-1.5">
             <div class="flex items-center justify-between">
-              <span class="text-[11px] text-slate-400">Animasi berputar</span>
-              <button type="button" id="led-sw-anim" class="led-switch" onclick="ledToggle('anim')" title="Animasi ON / OFF"></button>
+              <span class="text-[10px] font-semibold text-amber-300"><i class="fa-solid fa-database mr-1"></i>Data Listing Tersimpan</span>
+              <button type="button" onclick="SMWorkspace.setWorkspaceView('listings')" class="text-[10px] text-sky-400 hover:underline">Kelola</button>
             </div>
-            <div>
-              <span class="block text-[11px] text-slate-400 mb-1">Warna LED</span>
-              <div id="led-swatches" class="flex flex-wrap gap-1.5"></div>
+            <select id="sb-quick-listing" onchange="SMWorkspace.onQuickListingSelected(this.value)" class="w-full bg-slate-950 text-white text-[11px] px-2 py-1 rounded border border-slate-700">
+              <option value="">-- Pilih dari Data Listing (0) --</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Kategori Target</label>
+            <select id="post-category" class="w-full bg-slate-950 text-white text-xs px-2 py-1.5 rounded border border-slate-700">
+              <option value="Persewaan">Persewaan</option>
+              <option value="Jual rumah">Jual rumah</option>
+              <option value="Kendaraan">Kendaraan</option>
+              <option value="Mebel">Mebel</option>
+              <option value="Elektronik & komputer">Elektronik &amp; komputer</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Apa yang Anda jual?</label>
+            <input type="text" id="post-title" placeholder="Sewa Apartemen Tangerang..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Harga (Rp)</label>
+            <input type="text" id="post-price" inputmode="numeric" autocomplete="off" placeholder="1500000" class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Lokasi Target</label>
+            <div class="flex gap-1.5">
+              <input type="text" id="post-location" placeholder="Tangerang / Jakarta..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700">
+              <button onclick="updateLocationAllBrowsers()" title="Set Lokasi Ke Semua Layar" class="bg-amber-600 hover:bg-amber-500 text-white text-xs px-2.5 py-1 rounded font-semibold transition shrink-0 flex items-center gap-1">
+                <i class="fa-solid fa-location-dot"></i> Set All
+              </button>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <label class="text-[10px] text-slate-400 flex items-center gap-1.5">Utama
-                <input type="color" id="led-color-a" oninput="ledCustomColor()" class="w-8 h-6 p-0 bg-transparent border border-slate-700 rounded cursor-pointer">
-              </label>
-              <label class="text-[10px] text-slate-400 flex items-center gap-1.5">Sekunder
-                <input type="color" id="led-color-b" oninput="ledCustomColor()" class="w-8 h-6 p-0 bg-transparent border border-slate-700 rounded cursor-pointer">
-              </label>
-            </div>
-            <p class="text-[10px] text-slate-500 leading-snug">"Otomatis" = warna berubah sesuai status (siap, menunggu, berjalan, selesai, gagal).</p>
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Keterangan</label>
+            <textarea id="post-desc" rows="3" placeholder="Fasilitas lengkap, AC, Wifi..." class="w-full bg-slate-950 text-white text-xs px-2 py-1 rounded border border-slate-700"></textarea>
+          </div>
+
+          <div>
+            <label class="block text-[11px] text-slate-300 mb-0.5">Pilih Foto Produk</label>
+            <input type="file" id="post-photos" multiple accept="image/*" class="w-full bg-slate-950 text-white text-[10px] px-2 py-1 rounded border border-slate-700 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-500 cursor-pointer">
+            <div id="excel-photo-preview" class="mt-1.5 space-y-1.5 text-[10px] text-slate-300 max-h-72 overflow-y-auto empty:hidden"></div>
+          </div>
+
+          <div class="pt-1 space-y-1.5">
+            <button type="button" onclick="SMWorkspace.saveMarketplaceFormToListing()" class="w-full bg-slate-700 hover:bg-slate-600 text-white text-[11px] py-1.5 rounded font-semibold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-floppy-disk text-amber-300"></i> Simpan Form ke Data Listing
+            </button>
+            <button id="publish-all-btn" onclick="postToAllBrowsers()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-2 rounded font-bold shadow flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-paper-plane"></i> Publikasikan Semua
+            </button>
+            <button id="stop-all-btn" onclick="stopPosting()" class="hidden w-full bg-red-600 hover:bg-red-500 text-white text-xs py-2 rounded font-bold shadow flex items-center justify-center gap-1.5 transition">
+              <i class="fa-solid fa-stop"></i> Berhenti
+            </button>
+            <div id="photo-report" class="bg-slate-950 border border-slate-800 rounded p-1.5 text-[10px] text-slate-300 max-h-28 overflow-y-auto empty:hidden"></div>
           </div>
         </div>
+      </div>
 
-        <div>
-          <label class="block text-[11px] text-slate-300 mb-0.5">Layar berjalan serentak saat publish (makin kecil makin ringan)</label>
-          <select id="max-parallel" onchange="try{localStorage.setItem('sm_max_parallel',this.value)}catch(e){}" class="w-full bg-slate-950 border border-slate-700 text-slate-200 text-[11px] rounded px-1.5 py-1">
-            <option value="1">1 layar sekaligus (paling ringan)</option>
-            <option value="2">2 layar sekaligus</option>
-            <option value="3">3 layar sekaligus</option>
-            <option value="4">4 layar sekaligus</option>
-            <option value="5">5 layar sekaligus</option>
-            <option value="6">6 layar sekaligus</option>
-            <option value="7">7 layar sekaligus</option>
-            <option value="8">8 layar sekaligus</option>
-            <option value="9">9 layar sekaligus</option>
-            <option value="10">10 layar sekaligus</option>
-            <option value="0">Semua layar sekaligus (berat)</option>
-          </select>
+      <!-- Ringkasan Operasional -->
+      <div class="sb-hide-collapsed bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-[10px] text-slate-400">Operasional Bot</div>
+          <div id="sb-ops-summary" class="text-[11px] font-semibold text-emerald-300 truncate">Sedang · Manusia · 3 layar</div>
         </div>
-
-        <div class="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded px-2 py-1.5">
-          <span class="text-[11px] text-slate-300 leading-tight"><i class="fa-solid fa-angles-down mr-1 text-sky-300"></i> Auto-scroll ikuti layar yang berjalan</span>
-          <button type="button" id="follow-switch" class="led-switch" onclick="toggleAutoFollow()" title="Auto-scroll ON / OFF"></button>
-        </div>
-
-        <div class="pt-1 space-y-1.5">
-          <button id="publish-all-btn" onclick="postToAllBrowsers()" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-2 rounded font-bold shadow flex items-center justify-center gap-1.5 transition">
-            <i class="fa-solid fa-paper-plane"></i> Publikasikan Semua
-          </button>
-          <button id="stop-all-btn" onclick="stopPosting()" class="hidden w-full bg-red-600 hover:bg-red-500 text-white text-xs py-2 rounded font-bold shadow flex items-center justify-center gap-1.5 transition">
-            <i class="fa-solid fa-stop"></i> Berhenti
-          </button>
-          <div id="photo-report" class="bg-slate-950 border border-slate-800 rounded p-1.5 text-[10px] text-slate-300 max-h-28 overflow-y-auto empty:hidden"></div>
-        </div>
+        <button type="button" onclick="SMWorkspace.setWorkspaceView('settings')" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2 py-1 rounded font-semibold shrink-0">Ubah</button>
       </div>
     </div>
 
     <div class="text-[11px] text-slate-500 border-t border-slate-800 pt-2 flex justify-between items-center shrink-0">
-      <span>Total Layar Aktif:</span>
-      <span id="active-count" class="font-bold text-white">0</span>
+      <span class="sb-hide-collapsed">Total Layar Aktif:</span>
+      <span id="active-count" class="font-bold text-white mx-auto sb-count-val">0</span>
     </div>
   </aside>
 
@@ -649,6 +700,410 @@ function out_(o) {
     <div id="grid-container" class="browser-grid"></div>
   </main>
 
+  <!-- HALAMAN DATA LISTING MANAGER -->
+  <section id="listings-page" class="hidden flex-1 bg-slate-950 flex flex-col h-full overflow-hidden">
+    <div class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+          <i class="fa-solid fa-rectangle-list"></i>
+        </div>
+        <div>
+          <h2 class="font-bold text-sm text-white">Data Listing Manager</h2>
+          <p id="lst-count-label" aria-live="polite" class="text-[11px] text-slate-400">0 listing</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg font-semibold border border-slate-700 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-file-import text-amber-400"></i> Impor Excel
+          <input type="file" accept=".xlsx,.xls" onchange="SMWorkspace.importExcelToListings(event)" class="hidden">
+        </label>
+        <button type="button" onclick="SMWorkspace.exportListingsToExcel()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg font-semibold border border-slate-700 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-file-export text-emerald-400"></i> Ekspor Excel
+        </button>
+        <button type="button" onclick="SMWorkspace.openListingModal(null)" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3.5 py-1.5 rounded-lg font-bold shadow transition flex items-center gap-1.5">
+          <i class="fa-solid fa-plus"></i> Listing Baru
+        </button>
+      </div>
+    </div>
+
+    <div id="lst-storage-error" role="alert" class="hidden px-6 py-2 bg-red-950 text-red-200 text-xs"></div>
+    <div class="px-6 py-3 bg-slate-900/50 border-b border-slate-800 flex flex-wrap items-center gap-2.5 shrink-0">
+      <div class="relative flex-1 min-w-[200px]">
+        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+        <input id="lst-search" type="text" oninput="SMWorkspace.renderListingsPage()" placeholder="Cari judul, lokasi, kategori, atau tag..." class="w-full bg-slate-950 text-white text-xs pl-8 pr-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500">
+      </div>
+      <select id="lst-filter-status" onchange="SMWorkspace.renderListingsPage()" class="bg-slate-950 text-white text-xs px-2.5 py-2 rounded-lg border border-slate-700">
+        <option value="all">Semua Status</option>
+        <option value="ready">Siap</option>
+        <option value="draft">Draft</option>
+        <option value="archived">Arsip</option>
+      </select>
+      <select id="lst-filter-platform" onchange="SMWorkspace.renderListingsPage()" class="bg-slate-950 text-white text-xs px-2.5 py-2 rounded-lg border border-slate-700">
+        <option value="all">Semua Platform</option>
+        <option value="facebook">Facebook</option>
+        <option value="carousell">Carousell</option>
+      </select>
+      <select id="lst-filter-category" onchange="SMWorkspace.renderListingsPage()" class="bg-slate-950 text-white text-xs px-2.5 py-2 rounded-lg border border-slate-700">
+        <option value="all">Semua Kategori</option>
+      </select>
+    </div>
+
+    <div id="lst-bulk-bar" class="hidden px-6 py-2 bg-blue-950/60 border-b border-blue-800/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <span id="lst-bulk-count" class="text-xs font-bold text-blue-300">0 listing dipilih</span>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="button" onclick="SMWorkspace.sendSelectedToMarketplace()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5">
+          <i class="fa-brands fa-facebook-f"></i> Kirim ke Antrean Marketplace
+        </button>
+        <button type="button" onclick="SMWorkspace.sendSelectedToCarousell()" class="bg-red-600 hover:bg-red-500 text-white text-xs px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5">
+          <i class="fa-solid fa-store"></i> Kirim ke Blast Carousell
+        </button>
+        <button type="button" onclick="SMWorkspace.bulkDeleteListings()" class="bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white text-xs px-3 py-1.5 rounded-lg font-semibold transition">
+          <i class="fa-solid fa-trash mr-1"></i> Hapus Terpilih
+        </button>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-auto p-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <table class="w-full text-left border-collapse">
+          <thead class="bg-slate-800/80 text-[11px] uppercase tracking-wider text-slate-300 border-b border-slate-700">
+            <tr>
+              <th class="px-3 py-2.5 w-10 text-center"><input type="checkbox" onchange="SMWorkspace.toggleSelectAllListings(this.checked)" class="rounded bg-slate-900 border-slate-600 cursor-pointer"></th>
+              <th class="px-3 py-2.5">Produk &amp; Foto</th>
+              <th class="px-3 py-2.5">Kategori</th>
+              <th class="px-3 py-2.5">Harga</th>
+              <th class="px-3 py-2.5">Lokasi</th>
+              <th class="px-3 py-2.5">Target</th>
+              <th class="px-3 py-2.5">Status</th>
+              <th class="px-3 py-2.5 text-right">Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="lst-tbody"></tbody>
+        </table>
+        <div id="lst-empty" class="hidden py-14 text-center space-y-2" role="status">
+          <div class="text-3xl text-slate-600"><i class="fa-solid fa-box-open"></i></div>
+          <p class="text-sm font-semibold text-slate-300">Belum ada data listing</p>
+          <p class="text-xs text-slate-500">Klik "Listing Baru" untuk membuat listing di dalam aplikasi, atau "Impor Excel" jika sudah punya file.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- HALAMAN MEDIA LIBRARY -->
+  <section id="media-page" class="hidden flex-1 bg-slate-950 flex flex-col h-full overflow-hidden">
+    <div class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-500/40 flex items-center justify-center text-sky-400">
+          <i class="fa-solid fa-photo-film"></i>
+        </div>
+        <div>
+          <h2 class="font-bold text-sm text-white">Media Library</h2>
+          <p id="med-count-label" aria-live="polite" class="text-[11px] text-slate-400">0 media</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="med-upload-folder" type="text" placeholder="Nama album (opsional)" class="bg-slate-950 text-white text-xs px-2.5 py-1.5 rounded-lg border border-slate-700 w-40">
+        <label class="cursor-pointer bg-blue-600 hover:bg-blue-500 text-white text-xs px-3.5 py-1.5 rounded-lg font-bold shadow transition flex items-center gap-1.5">
+          <i class="fa-solid fa-plus"></i> Tambah Foto
+          <input type="file" multiple accept="image/*" onchange="SMWorkspace.handleMediaUpload(event)" class="hidden">
+        </label>
+        <label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg font-semibold border border-slate-700 transition flex items-center gap-1.5">
+          <i class="fa-solid fa-folder-plus text-amber-400"></i> Scan Folder
+          <input type="file" webkitdirectory multiple accept="image/*" onchange="SMWorkspace.handleMediaUpload(event)" class="hidden">
+        </label>
+      </div>
+    </div>
+
+    <div class="px-6 py-3 bg-slate-900/50 border-b border-slate-800 flex flex-wrap items-center gap-2.5 shrink-0">
+      <div class="relative flex-1 min-w-[200px]">
+        <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-xs"></i>
+        <input id="med-search" type="text" oninput="SMWorkspace.renderMediaPage()" placeholder="Cari nama file, path, atau tag..." class="w-full bg-slate-950 text-white text-xs pl-8 pr-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-sky-500">
+      </div>
+      <select id="med-filter-folder" onchange="SMWorkspace.renderMediaPage()" class="bg-slate-950 text-white text-xs px-2.5 py-2 rounded-lg border border-slate-700">
+        <option value="all">Semua Album / Folder</option>
+      </select>
+    </div>
+
+    <div id="med-bulk-bar" class="hidden px-6 py-2 bg-sky-950/60 border-b border-sky-800/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <span id="med-bulk-count" class="text-xs font-bold text-sky-300">0 media dipilih</span>
+      <div class="flex items-center gap-2">
+        <button type="button" onclick="SMWorkspace.createListingFromMedia()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1.5 rounded-lg font-bold transition">
+          <i class="fa-solid fa-plus mr-1"></i> Buat Listing dari Foto Terpilih
+        </button>
+        <button type="button" onclick="SMWorkspace.bulkDeleteMedia()" class="bg-slate-800 hover:bg-red-600 text-slate-200 hover:text-white text-xs px-3 py-1.5 rounded-lg font-semibold transition">
+          <i class="fa-solid fa-trash mr-1"></i> Hapus Terpilih
+        </button>
+      </div>
+    </div>
+
+    <div class="flex-1 overflow-auto p-6">
+      <div id="med-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4"></div>
+      <div id="med-empty" class="hidden py-14 text-center space-y-2" role="status">
+        <div class="text-3xl text-slate-600"><i class="fa-regular fa-images"></i></div>
+        <p class="text-sm font-semibold text-slate-300">Media Library masih kosong</p>
+        <p class="text-xs text-slate-500">Tambahkan foto produk atau scan folder untuk dipakai ulang di berbagai listing.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- HALAMAN PENGATURAN & OPERASIONAL -->
+  <section id="settings-page" class="hidden flex-1 bg-slate-950 flex flex-col h-full overflow-hidden">
+    <div class="bg-slate-900 border-b border-slate-800 px-6 py-3 flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+          <i class="fa-solid fa-sliders"></i>
+        </div>
+        <div>
+          <h2 class="font-bold text-sm text-white">Pengaturan &amp; Operasional</h2>
+          <p class="text-[11px] text-slate-400">Kecepatan bot, konkurensi layar, tampilan LED, dan cadangan data</p>
+        </div>
+      </div>
+      <button type="button" onclick="SMWorkspace.setWorkspaceView('browser')" class="bg-slate-800 hover:bg-slate-700 text-white text-xs px-3 py-1.5 rounded-lg font-semibold">
+        <i class="fa-solid fa-arrow-left mr-1"></i> Kembali ke Layar
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-auto p-6">
+      <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5">
+        <!-- Kecepatan & Pengetikan -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+          <h3 class="text-xs font-bold text-blue-400 uppercase tracking-wider"><i class="fa-solid fa-gauge-high mr-1.5"></i>Kecepatan &amp; Pengetikan Bot</h3>
+          <div>
+            <label class="block text-xs text-slate-300 mb-1.5">Kecepatan Bot (ketikan &amp; proses seperti manusia)</label>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button type="button" id="speed-btn-lambat" onclick="setSpeedMode('lambat')" class="text-xs py-1.5 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Lambat</button>
+              <button type="button" id="speed-btn-sedang" onclick="setSpeedMode('sedang')" class="text-xs py-1.5 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Sedang</button>
+              <button type="button" id="speed-btn-cepat" onclick="setSpeedMode('cepat')" class="text-xs py-1.5 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400">Cepat</button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-300 mb-1.5">Mode Pengetikan</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" id="typing-btn-manusia" onclick="setTypingMode('manusia')" class="text-xs py-1.5 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400"><i class="fa-regular fa-keyboard mr-1"></i>Pengetikan Manusia</button>
+              <button type="button" id="typing-btn-tempel" onclick="setTypingMode('tempel')" class="text-xs py-1.5 rounded border border-slate-700 font-semibold transition bg-slate-950 text-slate-400"><i class="fa-regular fa-paste mr-1"></i>Mode Tempel</button>
+            </div>
+            <p id="typing-mode-hint" class="text-[11px] text-slate-500 mt-1.5 leading-snug"></p>
+          </div>
+        </div>
+
+        <!-- Performa & Antrean -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+          <h3 class="text-xs font-bold text-emerald-400 uppercase tracking-wider"><i class="fa-solid fa-microchip mr-1.5"></i>Performa &amp; Konkurensi</h3>
+          <div>
+            <label class="block text-xs text-slate-300 mb-1.5">Layar berjalan serentak saat publish (makin kecil makin ringan)</label>
+            <select id="max-parallel" onchange="try{localStorage.setItem('sm_max_parallel',this.value); SMWorkspace.renderSidebarOpsSummary();}catch(e){}" class="w-full bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-2">
+              <option value="1">1 layar sekaligus (paling ringan)</option>
+              <option value="2">2 layar sekaligus</option>
+              <option value="3">3 layar sekaligus</option>
+              <option value="4">4 layar sekaligus</option>
+              <option value="5">5 layar sekaligus</option>
+              <option value="6">6 layar sekaligus</option>
+              <option value="7">7 layar sekaligus</option>
+              <option value="8">8 layar sekaligus</option>
+              <option value="9">9 layar sekaligus</option>
+              <option value="10">10 layar sekaligus</option>
+              <option value="0">Semua layar sekaligus (berat)</option>
+            </select>
+          </div>
+          <div class="flex items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2.5">
+            <span class="text-xs text-slate-300 leading-tight"><i class="fa-solid fa-angles-down mr-1.5 text-sky-300"></i> Auto-scroll ikuti layar yang berjalan</span>
+            <button type="button" id="follow-switch" class="led-switch" onclick="toggleAutoFollow()" title="Auto-scroll ON / OFF"></button>
+          </div>
+        </div>
+
+        <!-- Tampilan LED -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+          <h3 class="text-xs font-bold text-amber-400 uppercase tracking-wider"><i class="fa-solid fa-lightbulb mr-1.5"></i>Tampilan LED Tepi Layar</h3>
+          <div id="led-panel" class="bg-slate-950/60 border border-slate-800 rounded-lg p-3 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <label class="text-xs text-slate-300 font-semibold">LED Tepi Layar</label>
+              <button type="button" id="led-sw-power" class="led-switch" onclick="ledToggle('on')" title="LED ON / OFF"></button>
+            </div>
+            <div id="led-options" class="space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-xs text-slate-400">Animasi berputar</span>
+                <button type="button" id="led-sw-anim" class="led-switch" onclick="ledToggle('anim')" title="Animasi ON / OFF"></button>
+              </div>
+              <div>
+                <span class="block text-xs text-slate-400 mb-1.5">Warna LED</span>
+                <div id="led-swatches" class="flex flex-wrap gap-1.5"></div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="text-[11px] text-slate-400 flex items-center gap-2">Utama
+                  <input type="color" id="led-color-a" oninput="ledCustomColor()" class="w-8 h-6 p-0 bg-transparent border border-slate-700 rounded cursor-pointer">
+                </label>
+                <label class="text-[11px] text-slate-400 flex items-center gap-2">Sekunder
+                  <input type="color" id="led-color-b" oninput="ledCustomColor()" class="w-8 h-6 p-0 bg-transparent border border-slate-700 rounded cursor-pointer">
+                </label>
+              </div>
+              <p class="text-[11px] text-slate-500 leading-snug">"Otomatis" = warna berubah sesuai status (siap, menunggu, berjalan, selesai, gagal).</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Backup & Statistik Data -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
+          <h3 class="text-xs font-bold text-purple-400 uppercase tracking-wider"><i class="fa-solid fa-database mr-1.5"></i>Cadangan &amp; Pemulihan Data</h3>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+              <div id="set-stat-listings" class="text-lg font-bold text-amber-400">0</div>
+              <div class="text-[10px] text-slate-400">Data Listing</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+              <div id="set-stat-media" class="text-lg font-bold text-sky-400">0</div>
+              <div class="text-[10px] text-slate-400">Media Library</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5">
+              <div id="set-stat-accounts" class="text-lg font-bold text-emerald-400">0</div>
+              <div class="text-[10px] text-slate-400">Layar Akun</div>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="SMWorkspace.exportAllBackup()" class="bg-purple-600 hover:bg-purple-500 text-white text-xs py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-download"></i> Ekspor Backup JSON
+            </button>
+            <label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs py-2 rounded-lg font-bold border border-slate-700 transition flex items-center justify-center gap-1.5">
+              <i class="fa-solid fa-upload"></i> Pulihkan JSON
+              <input type="file" accept=".json" onchange="SMWorkspace.importAllBackup(event)" class="hidden">
+            </label>
+          </div>
+          <p class="text-[11px] text-slate-500">Backup mencakup Data Listing, Media Library, dan pengaturan operasional (tidak menyentuh sesi login browser).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <dialog id="backup-restore-dialog" class="bg-slate-900 text-slate-100 border border-slate-700 rounded-xl p-5 w-[min(92vw,420px)] backdrop:bg-black/70">
+    <h2 class="text-sm font-bold mb-2">Pulihkan backup</h2>
+    <p class="text-xs text-slate-300 mb-4">Pilih cara menerapkan data dari file backup.</p>
+    <div class="grid grid-cols-1 gap-2">
+      <button type="button" data-restore-choice="merge" class="bg-blue-600 hover:bg-blue-500 rounded px-3 py-2 text-xs font-semibold">Gabungkan dengan data saat ini</button>
+      <button type="button" data-restore-choice="replace" class="bg-red-700 hover:bg-red-600 rounded px-3 py-2 text-xs font-semibold">Ganti semua data</button>
+      <button type="button" data-restore-choice="cancel" class="bg-slate-700 hover:bg-slate-600 rounded px-3 py-2 text-xs font-semibold">Batal</button>
+    </div>
+  </dialog>
+
+  <!-- MODAL EDITOR LISTING -->
+  <div id="listing-modal" class="hidden fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4">
+    <form onsubmit="SMWorkspace.saveListingFromModal(event)" class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="bg-slate-800 px-5 py-3 border-b border-slate-700 flex justify-between items-center">
+        <span id="lm-title-header" class="font-bold text-sm text-white">Tambah Data Listing Baru</span>
+        <button type="button" onclick="SMWorkspace.closeListingModal()" class="text-slate-400 hover:text-white text-xs px-2.5 py-1 bg-slate-700/60 rounded"><i class="fa-solid fa-xmark"></i> Tutup</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">Judul Listing *</label>
+            <input id="lm-title" type="text" required aria-label="Judul Listing" placeholder="Sewa Apartemen Treepark BSD..." class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500">
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Harga (Rp) *</label>
+            <input id="lm-price" type="text" inputmode="numeric" required placeholder="1500000" oninput="this.value=this.value.replace(/[^0-9]/g,'')" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">Kategori</label>
+            <input id="lm-category" type="text" list="lm-cat-list" placeholder="Persewaan" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+            <datalist id="lm-cat-list">
+              <option value="Persewaan"></option>
+              <option value="Jual rumah"></option>
+              <option value="Kendaraan"></option>
+              <option value="Mebel"></option>
+              <option value="Elektronik &amp; komputer"></option>
+              <option value="Property > Rentals"></option>
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Kondisi</label>
+            <select id="lm-condition" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+              <option value="Baru">Baru</option>
+              <option value="Bekas">Bekas</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Target Platform</label>
+            <select id="lm-platform" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+              <option value="all">Semua (FB &amp; Carousell)</option>
+              <option value="facebook">Facebook Marketplace</option>
+              <option value="carousell">Carousell</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">Lokasi (pisahkan ; untuk multi-lokasi Carousell)</label>
+            <input id="lm-location" type="text" placeholder="Tangerang; BSD City" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Status</label>
+            <select id="lm-status" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+              <option value="ready">Siap Diposting</option>
+              <option value="draft">Draft</option>
+              <option value="archived">Arsip</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block text-slate-300 mb-1">Keterangan / Deskripsi</label>
+          <textarea id="lm-desc" rows="3" placeholder="Tulis fasilitas, spesifikasi, kontak..." class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700"></textarea>
+        </div>
+        <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-semibold text-slate-200"><i class="fa-solid fa-images mr-1 text-sky-400"></i>Foto Produk (maks 10)</span>
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="SMWorkspace.openMediaPicker()" class="bg-sky-600 hover:bg-sky-500 text-white text-[11px] px-2.5 py-1 rounded font-semibold">Pilih dari Media Library</button>
+              <label class="cursor-pointer bg-slate-700 hover:bg-slate-600 text-white text-[11px] px-2.5 py-1 rounded font-semibold">
+                + Upload Baru
+                <input type="file" multiple accept="image/*" onchange="SMWorkspace.handleEditorDirectPhotoUpload(event)" class="hidden">
+              </label>
+            </div>
+          </div>
+          <div id="lm-media-preview" class="flex flex-wrap gap-2 min-h-[36px] items-center"></div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-0.5">Path Foto Tambahan (opsional, 1 path per baris)</label>
+            <textarea id="lm-photo-paths" rows="2" placeholder="C:\foto\apartemen1.jpg" class="w-full bg-slate-950 text-slate-300 text-[11px] px-2.5 py-1.5 rounded border border-slate-800 font-mono"></textarea>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-slate-300 mb-1">Tag (pisahkan koma)</label>
+            <input id="lm-tags" type="text" placeholder="apartemen, bsd, studio" class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1">Catatan Internal</label>
+            <input id="lm-notes" type="text" placeholder="Catatan agen / unit..." class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700">
+          </div>
+        </div>
+      </div>
+      <div class="bg-slate-800/80 px-5 py-3 border-t border-slate-700 flex justify-end gap-2">
+        <button type="button" onclick="SMWorkspace.closeListingModal()" class="bg-slate-700 hover:bg-slate-600 text-white text-xs px-4 py-2 rounded-lg font-semibold">Batal</button>
+        <button type="submit" class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs px-5 py-2 rounded-lg font-bold shadow">Simpan Listing</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- MODAL MEDIA PICKER -->
+  <div id="media-picker-modal" class="hidden fixed inset-0 bg-black/80 z-[60] flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+      <div class="bg-slate-800 px-5 py-3 border-b border-slate-700 flex justify-between items-center">
+        <div>
+          <span class="font-bold text-sm text-white">Pilih Foto dari Media Library</span>
+          <span id="mpm-count" class="ml-2 text-xs text-sky-400 font-semibold">0 dipilih</span>
+        </div>
+        <button type="button" onclick="SMWorkspace.closeMediaPicker()" class="text-slate-400 hover:text-white text-xs px-2.5 py-1 bg-slate-700/60 rounded"><i class="fa-solid fa-xmark"></i> Tutup</button>
+      </div>
+      <div class="p-3 border-b border-slate-800">
+        <input id="mpm-search" type="text" oninput="SMWorkspace.renderMediaPickerGrid()" placeholder="Cari foto di Media Library..." class="w-full bg-slate-950 text-white text-xs px-3 py-2 rounded-lg border border-slate-700">
+      </div>
+      <div id="mpm-grid" class="flex-1 overflow-y-auto p-4 grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3"></div>
+      <div class="bg-slate-800/80 px-5 py-3 border-t border-slate-700 flex justify-end gap-2">
+        <button type="button" onclick="SMWorkspace.closeMediaPicker()" class="bg-slate-700 hover:bg-slate-600 text-white text-xs px-4 py-2 rounded-lg font-semibold">Batal</button>
+        <button type="button" onclick="SMWorkspace.confirmMediaPicker()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs px-5 py-2 rounded-lg font-bold">Gunakan Foto Terpilih</button>
+      </div>
+    </div>
+  </div>
+
   <div id="messenger-modal" class="hidden fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-6">
     <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-4xl h-[85vh] flex flex-col shadow-2xl">
       <div class="bg-slate-800 px-4 py-3 border-b border-slate-700 flex justify-between items-center">
@@ -662,6 +1117,9 @@ function out_(o) {
     </div>
   </div>
 
+  <script src="modules/listing-store.js"></script>
+  <script src="modules/media-store.js"></script>
+  <script src="modules/ui-workspace.js"></script>
   <script>
     let xlsxLib = null;
     try {
@@ -755,7 +1213,10 @@ function out_(o) {
     }
     function fbBarVisibility() {
       const b = document.getElementById('fb-groups-bar');
-      if (b) b.style.display = (currentPlatform === 'facebook' && !POPOUT) ? '' : 'none';
+      if (b) {
+        b.classList.toggle('sb-hide-collapsed', document.getElementById('main-sidebar')?.classList.contains('sb-collapsed'));
+        b.style.display = (currentPlatform === 'facebook' && !POPOUT) ? '' : 'none';
+      }
     }
     function fbRenderBar() {
       const box = document.getElementById('fb-groups-pills');
@@ -943,6 +1404,7 @@ function out_(o) {
       if (!POPOUT && (popoutOn || force)) {
         if (openPopout(p === 'facebook' ? 'facebook:' + FB_ACTIVE : p)) return;
       }
+      if (window.SMWorkspace) SMWorkspace.setWorkspaceView('browser');
       setPlatform(p);
     }
     function togglePopoutMode() {
@@ -1026,6 +1488,7 @@ function out_(o) {
       currentSpeedMode = mode;
       try { localStorage.setItem('sm_speed_mode', mode); } catch (e) {}
       refreshSpeedButtons();
+      if (window.SMWorkspace) SMWorkspace.renderSidebarOpsSummary();
     }
 
     function refreshSpeedButtons() {
@@ -1055,6 +1518,7 @@ function out_(o) {
       currentTypingMode = mode;
       try { localStorage.setItem('sm_typing_mode', mode); } catch (e) {}
       refreshTypingButtons();
+      if (window.SMWorkspace) SMWorkspace.renderSidebarOpsSummary();
     }
     function refreshTypingButtons() {
       ['manusia', 'tempel'].forEach(m => {
@@ -1555,7 +2019,12 @@ function out_(o) {
           }
         }
       }
-      row._photoCache = { items, missing: res.missing, error: res.error, hasSpec: !!row.photos };
+      if (Array.isArray(row._inlinePhotos) && row._inlinePhotos.length) {
+        row._inlinePhotos.forEach(it => {
+          if (it && it.data && items.length < 10) items.push(it);
+        });
+      }
+      row._photoCache = { items, missing: res.missing, error: res.error, hasSpec: !!(row.photos || (row._inlinePhotos && row._inlinePhotos.length)) };
       return row._photoCache;
     }
 
@@ -4057,9 +4526,9 @@ function out_(o) {
           continue;
         }
 
-        // Foto: dari kolom "foto" baris Excel (urutan sesuai Excel); bila kosong -> foto yang dipilih manual
+        // Foto Excel dan foto inline listing memakai loader sama; foto manual tetap jadi cadangan jika tidak ada foto spesifik.
         let photos = ctx.manualPhotos;
-        if (job.row && job.row.photos) {
+        if (job.row && (job.row.photos || (Array.isArray(job.row._inlinePhotos) && job.row._inlinePhotos.length))) {
           const data = await loadRowPhotos(job.row);
           if (data.items.length > 0) {
             photos = data.items;
@@ -5368,7 +5837,27 @@ function out_(o) {
       return new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    function appBoot() { try { const mp = localStorage.getItem('sm_max_parallel'); const el = document.getElementById('max-parallel'); if (el) el.value = (mp !== null && el.querySelector('option[value="' + mp + '"]')) ? mp : '3'; } catch (e) {} loadSavedAccounts(); changeZoom(0);  refreshGroupSpeedButtons(); ibLoad(); ibFillCfg(); ibRender(); platformInit(); try { rpInit(); } catch (e) { console.warn('rpInit', e); } }
+    window.smLoadRowsToMarketplace = function (rows) {
+      if (!Array.isArray(rows) || !rows.length) return;
+      excelRows = rows.slice();
+      excelBaseDir = '';
+      currentExcelIndex = 0;
+      const modeEl = document.getElementById('excel-mode');
+      if (modeEl && rows.length > 1 && modeEl.value === 'manual') modeEl.value = 'all';
+      applyExcelRow(0);
+    };
+
+    window.smLoadRowsToCarousell = function (rows) {
+      if (!Array.isArray(rows) || !rows.length) return;
+      CR.rows = rows.slice();
+      CR.baseDir = '';
+      const info = document.getElementById('cr-excel-info');
+      const noPhoto = CR.rows.filter(r => !r.photos && !(r._inlinePhotos && r._inlinePhotos.length)).length;
+      if (info) info.textContent = `${CR.rows.length} listing` + (noPhoto ? ` · ${noPhoto} tanpa foto` : '');
+      if (typeof crLog === 'function') crLog('SISTEM', `📋 ${CR.rows.length} listing dimuat dari Data Listing`);
+    };
+
+    function appBoot() { try { const mp = localStorage.getItem('sm_max_parallel'); const el = document.getElementById('max-parallel'); if (el) el.value = (mp !== null && el.querySelector('option[value="' + mp + '"]')) ? mp : '3'; } catch (e) {} loadSavedAccounts(); changeZoom(0);  refreshGroupSpeedButtons(); ibLoad(); ibFillCfg(); ibRender(); platformInit(); try { rpInit(); } catch (e) { console.warn('rpInit', e); } try { if (window.SMWorkspace) SMWorkspace.init(); } catch (e) { console.warn('SMWorkspace.init', e); } }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', appBoot); else appBoot();
 
     // ==========================================================
@@ -5640,6 +6129,7 @@ function out_(o) {
       const tabs = document.createElement('div');
       tabs.id = 'platform-tabs';
       tabs.className = 'grid grid-cols-3 gap-1';
+      tabs.classList.toggle('sb-hide-collapsed', document.getElementById('main-sidebar').classList.contains('sb-collapsed'));
       PLATFORM_ORDER.forEach(p => {
         const b = document.createElement('button');
         b.type = 'button';
@@ -5655,6 +6145,7 @@ function out_(o) {
       const tools = document.createElement('div');
       tools.id = 'pf-tools';
       tools.className = 'space-y-4';
+      tools.classList.toggle('sb-hide-collapsed', document.getElementById('main-sidebar').classList.contains('sb-collapsed'));
       tools.style.display = 'none';
       tools.innerHTML = `
         <div id="pf-add-panel" class="bg-slate-800/60 p-3 rounded-lg border border-slate-700">
@@ -5681,11 +6172,13 @@ function out_(o) {
 
       const pill = document.createElement('div');
       pill.id = 'bot-pill';
+      pill.classList.toggle('sb-hide-collapsed', document.getElementById('main-sidebar').classList.contains('sb-collapsed'));
       pill.style.display = 'none';
       pill.className = 'flex items-center justify-between gap-2 bg-emerald-900/40 border border-emerald-700 rounded-lg px-2 py-1.5 text-[10px] text-emerald-300';
       pill.innerHTML = '<span><i class="fa-solid fa-circle-play mr-1"></i>Bot Marketplace tetap berjalan</span><button onclick="stopPosting()" class="bg-red-600 hover:bg-red-500 text-white px-2 py-0.5 rounded font-bold">Berhenti</button>';
       tabs.insertAdjacentElement('afterend', pill);
       try { popoutBuildUi(pill); } catch (e) { console.warn('UI pop-out gagal:', e); }
+      if (window.SMWorkspace) SMWorkspace.applySidebarState();
       pfRefreshTabs();
     }
 
@@ -5705,7 +6198,7 @@ function out_(o) {
 
     // Panel & tombol khusus Marketplace Facebook (disembunyikan di platform lain)
     function pfFbOnlyPanels() {
-      const q = sel => { const e = document.querySelector(sel); return e ? (e.closest('div.p-3.rounded-lg') || e.parentElement) : null; };
+      const q = sel => { const e = document.querySelector(sel); return e ? (e.closest('div.rounded-lg') || e.parentElement) : null; };
       return [
         q('button[onclick="openGroupDesktopPage()"]'),
         q('#new-acc-name'),
@@ -5747,6 +6240,7 @@ function out_(o) {
     function setPlatform(p) {
       if (!PLATFORMS[p] || p === currentPlatform) return;
       currentPlatform = p;
+      if (window.SMWorkspace) SMWorkspace.setWorkspaceView('browser');
       if (!POPOUT) { try { localStorage.setItem('sm_platform', p); } catch (e) {} }
       {
         const rpEl = document.getElementById('report-page');
@@ -5909,7 +6403,10 @@ function out_(o) {
             <span class="text-slate-400">Data Excel:</span>
             <span id="cr-excel-info" class="font-bold text-amber-400">Belum ada file</span>
           </div>
-          <button onclick="crDownloadTemplate()" class="mt-1 text-[10px] text-sky-400 hover:text-sky-300 underline">Unduh contoh Excel</button>
+          <div class="flex items-center justify-between gap-2 mt-1">
+            <button onclick="crDownloadTemplate()" class="text-[10px] text-sky-400 hover:text-sky-300 underline">Unduh contoh Excel</button>
+            <button type="button" onclick="SMWorkspace.loadAllReadyToCarousell()" class="text-[10px] bg-red-600/80 hover:bg-red-500 text-white px-2 py-0.5 rounded font-semibold">Muat Data Listing</button>
+          </div>
           <p class="text-[10px] text-slate-500">Kolom: Kategori, Judul, Harga, Lokasi (banyak lokasi pisahkan ;), Keterangan, Foto (pisahkan ; atau nama folder), Kondisi.</p>
         </div>
 
