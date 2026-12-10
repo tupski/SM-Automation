@@ -651,6 +651,22 @@ function out_(o) {
     <div class="flex-1 overflow-auto p-6">
       <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5">
         <!-- Kecepatan & Pengetikan -->
+        <section class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3" aria-labelledby="totp-heading">
+          <h3 id="totp-heading" class="text-xs font-bold text-sky-300"><i class="fa-solid fa-shield-halved mr-1.5" aria-hidden="true"></i>Kode TOTP Lokal</h3>
+          <p class="text-[11px] text-slate-400">Simpan secret Base32 untuk akun pilihan. Secret dienkripsi oleh OS; kode dibuat lokal dan hanya ditampilkan saat diminta.</p>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
+            <label class="text-xs text-slate-300">Akun
+              <select id="totp-account" class="mt-1 w-full bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded px-2 py-2"></select>
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="bg-slate-700 text-white text-xs px-3 py-2 rounded" onclick="SMWorkspace.openTotpEnrollment('generated', this)">Buat QR lokal</button>
+              <button type="button" class="bg-slate-700 text-white text-xs px-3 py-2 rounded" onclick="SMWorkspace.openTotpEnrollment('manual', this)">Masukkan secret</button>
+              <button type="button" class="bg-slate-700 text-white text-xs px-3 py-2 rounded" onclick="SMWorkspace.showTotpCode()">Tampilkan kode</button>
+              <button type="button" class="bg-slate-700 text-white text-xs px-3 py-2 rounded" onclick="SMWorkspace.removeTotpSecret()">Hapus</button>
+            </div>
+          </div>
+          <p id="totp-status" role="status" aria-live="polite" class="text-xs text-slate-400"></p>
+        </section>
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
           <h3 class="text-xs font-bold text-blue-400 uppercase tracking-wider"><i class="fa-solid fa-gauge-high mr-1.5"></i>Kecepatan &amp; Pengetikan Bot</h3>
           <div>

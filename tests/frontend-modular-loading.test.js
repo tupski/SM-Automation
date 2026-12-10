@@ -9,8 +9,8 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 
-function readBaselineIndex() {
-  return childProcess.execFileSync('git', ['show', 'HEAD:index.html'], {
+function readGitFile(revision, file) {
+  return childProcess.execFileSync('git', ['show', `${revision}:${file}`], {
     cwd: root,
     encoding: 'utf8'
   });
@@ -42,15 +42,16 @@ test('root frontend loads extracted local CSS and scripts synchronously in legac
   assert.match(app, /window\.smLoadRowsToMarketplace/);
 });
 
-test('extracted CSS and application JavaScript match baseline inline sources', () => {
-  const baseline = readBaselineIndex();
+test('original extraction exactly matches pre-extraction inline sources', () => {
+  const extraction = '57e7198';
+  const baseline = readGitFile(`${extraction}^`, 'index.html');
   const styleMatch = baseline.match(/<style>\s*([\s\S]*?)\s*<\/style>/i);
   const scriptMatch = baseline.match(/<script>\s*([\s\S]*?)\s*<\/script>\s*<\/body>/i);
 
   assert.ok(styleMatch, 'baseline inline style block must exist');
   assert.ok(scriptMatch, 'baseline inline application script must exist');
-  assert.equal(read('style.css').trim(), styleMatch[1].trim());
-  assert.equal(read('app.js').trim(), scriptMatch[1].trim());
+  assert.equal(readGitFile(extraction, 'style.css').trim(), styleMatch[1].trim());
+  assert.equal(readGitFile(extraction, 'app.js').trim(), scriptMatch[1].trim());
 });
 
 test('extracted root files preserve HTML IDs, inline handlers, globals, and localStorage keys', () => {

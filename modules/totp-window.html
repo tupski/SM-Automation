@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Kode TOTP Lokal</title>
+<style>
+  body { font: 16px system-ui, sans-serif; margin: 20px; }
+  #code { display: block; font: bold 32px monospace; }
+  button { padding: 6px 12px; }
+</style>
+<main>
+  <strong id="code" aria-label="Kode TOTP">------</strong>
+  <p id="countdown">Memuat kode…</p>
+  <button id="copy" type="button" disabled>Salin kode</button>
+  <button id="close" type="button" autofocus>Tutup</button>
+  <span id="status" role="status"></span>
+</main>
+</html>

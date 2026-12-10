@@ -1,0 +1,235 @@
+'use strict';
+
+// Synthetic ciphertext for preservation checks; never decrypted or used for enrollment.
+const syntheticCiphertext = 'encrypted:synthetic-active-marker';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const Module = require('node:module');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+
+function loadMain({ encryptionAvailable = true } = {}) {
+  const handlers = new Map();
+  const listeners = new Map();
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-totp-test-'));
+  let child;
+  const webContents = Object.assign(new EventEmitter(), { mainFrame: { url: require('node:url').pathToFileURL(path.resolve(__dirname, '..', 'index.html')).href } });
+  const mainWindow = { webContents, isDestroyed: () => false };
+  const electron = {
+    app: { getPath: () => userData, whenReady: () => ({ then() {} }), on() {} },
+    session: { fromPartition: partition => ({ cookies: { get: async () => partition.endsWith('_acc_test') ? [{ value: '123' }] : [] } }) },
+    BrowserWindow: class extends EventEmitter {
+      constructor(options) { super(); child = this; this.options = options; this.webContents = new EventEmitter(); this.webContents.setWindowOpenHandler = () => {}; }
+      async loadFile(file) { this.webContents.mainFrame = { url: require('node:url').pathToFileURL(file).href }; }
+      isDestroyed() { return !!this.closed; }
+      destroy() { this.closed = true; this.emit('closed'); }
+    }, clipboard: { writeText() {} },
+    ipcMain: {
+      handle: (channel, fn) => handlers.set(channel, fn),
+      on: (channel, fn) => listeners.set(channel, fn)
+    },
+    safeStorage: {
+      isEncryptionAvailable: () => encryptionAvailable,
+      encryptString: value => Buffer.from(`encrypted:${value}`),
+      decryptString: value => {
+        const text = value.toString();
+        if (!text.startsWith('encrypted:')) throw new Error('Invalid encrypted fixture');
+        return text.slice('encrypted:'.length);
+      }
+    }
+  };
+  const target = require.resolve('../main');
+  const cached = require.cache[target];
+  delete require.cache[target];
+  const originalLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    return request === 'electron' ? electron : originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const main = require('../main');
+    main.setMainWindowForTests(mainWindow);
+    main.registerTotpIpc();
+    return {
+      handlers, listeners, userData, get child() { return child; },
+      event: () => ({ sender: webContents, senderFrame: webContents.mainFrame }),
+      invalidEvent: () => ({ sender: {}, senderFrame: {} }),
+      dispose() {
+        if (child && !child.isDestroyed()) child.destroy();
+        delete require.cache[target];
+        if (cached) require.cache[target] = cached;
+        fs.rmSync(userData, { recursive: true, force: true });
+      }
+    };
+  } finally { Module._load = originalLoad; }
+}
+
+const activePath = (userData, accountId) => path.join(userData, 'totp', `${accountId}.enc`);
+
+const accountId = 'acc_test';
+async function open(app, mode = 'generated') {
+  const result = app.handlers.get('sm-totp:enroll')(app.event(), { accountId, mode });
+  await new Promise(setImmediate);
+  const sender = app.child.webContents;
+  const event = { sender, senderFrame: sender.mainFrame };
+  const read = app.handlers.get('sm-totp:enrollment-read');
+  const act = app.handlers.get('sm-totp:enrollment-action');
+  const { token, qr } = read(event);
+  assert.equal(app.child.options.webPreferences.sandbox, true);
+  return { result, event, read, act, qr, payload: { action: 'confirm', token, accountId } };
+}
+for (const mode of ['generated', 'manual']) test(mode + ' enrollment commits once, status only', async () => {
+  const app = loadMain();
+  try {
+    const { result, event, read, act, qr, payload } = await open(app, mode);
+    assert.equal(read(app.event()).ok, false);
+    assert.equal(read({ ...event, senderFrame: { ...event.senderFrame } }).ok, false);
+    const url = event.senderFrame.url;
+    event.senderFrame.url = 'file:///wrong.html';
+    assert.equal(read(event).ok, false);
+    event.senderFrame.url = url;
+    assert.equal((await act(event, { ...payload, accountId: 'acc_other' })).ok, false);
+    assert.equal((await act(event, { ...payload, token: 'wrong' })).ok, false);
+    if (mode === 'manual') {
+      assert.equal(qr, undefined);
+      assert.equal((await act(event, { ...payload, secret: '!' })).invalid, true);
+      payload.secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    } else assert.ok(qr.startsWith('data:image/png;base64,'));
+    assert.deepEqual(await act(event, payload), { ok: true });
+    assert.deepEqual(await result, { ok: true });
+    assert.equal((await act(event, payload)).ok, false);
+    assert.match(fs.readFileSync(activePath(app.userData, accountId), 'utf8'), /^encrypted:[A-Z2-7]{32}$/);
+  } finally { app.dispose(); }
+});
+for (const cause of ['cancel', 'close', 'navigate', 'expiry', 'delete']) test(cause + ' clears pending enrollment', async () => {
+  const app = loadMain();
+  const active = activePath(app.userData, accountId);
+  fs.mkdirSync(path.dirname(active), { recursive: true });
+  fs.writeFileSync(active, syntheticCiphertext);
+  try {
+    const { result, event, read, act, payload } = await open(app);
+    if (cause === 'cancel') await act(event, { ...payload, action: 'cancel' });
+    if (cause === 'close') app.child.destroy();
+    if (cause === 'navigate') event.sender.emit('will-navigate', { preventDefault() {} });
+    if (cause === 'expiry') {
+      const now = Date.now;
+      Date.now = () => now() + 300001;
+      try { assert.equal(read(event).ok, false); } finally { Date.now = now; }
+    }
+    if (cause === 'delete') app.listeners.get('sm-totp:remove')(app.event(), { accountId });
+    assert.equal((await result).ok, false);
+    assert.equal((await act(event, payload)).ok, false);
+    assert.deepEqual(fs.readdirSync(path.dirname(active)), cause === 'delete' ? [] : [accountId + '.enc']);
+    if (cause !== 'delete') assert.equal(fs.readFileSync(active, 'utf8'), syntheticCiphertext);
+  } finally { app.dispose(); }
+});
+test('secondary startup exits before readiness or profile access', () => {
+  const calls = [];
+  const source = fs.readFileSync(require.resolve('../main'), 'utf8');
+  vm.runInNewContext(source, {
+    process: { type: 'browser' }, module: {},
+    require: name => name === 'electron' ? { app: {
+      requestSingleInstanceLock() { calls.push('lock'); return false; },
+      exit(code) { calls.push(code); },
+      on() {},
+      whenReady() { assert.fail('Secondary reached readiness setup'); },
+      getPath() { assert.fail('Secondary accessed profile'); }
+    } } : name.startsWith('./') ? {} : require(name)
+  });
+  assert.deepEqual(calls, ['lock', 0]);
+});
+
+test('failed pending unlink remains retryable through account TOTP deletion', async () => {
+  const app = loadMain();
+  const active = activePath(app.userData, accountId);
+  const other = activePath(app.userData, 'acc_other');
+  const unlink = fs.unlinkSync;
+  try {
+    const { result, event, act, payload } = await open(app);
+    fs.writeFileSync(active, syntheticCiphertext);
+    fs.writeFileSync(other, syntheticCiphertext);
+    const pending = path.join(path.dirname(active), `${accountId}.${payload.token}.pending`);
+    const remove = () => {
+      const sender = app.event();
+      app.listeners.get('sm-totp:remove')(sender, { accountId });
+      return sender.returnValue;
+    };
+    fs.unlinkSync = file => {
+      if (file === pending) throw Object.assign(new Error('Synthetic unlink failure'), { code: 'EPERM' });
+      return unlink(file);
+    };
+    await act(event, { ...payload, action: 'cancel' });
+    assert.equal((await result).ok, false);
+    assert.deepEqual(remove(), { ok: true, cleanupPending: true });
+    assert.equal(fs.existsSync(pending), true);
+    assert.equal(fs.existsSync(active), false);
+    fs.unlinkSync = unlink;
+    assert.deepEqual(remove(), { ok: true, cleanupPending: false });
+    assert.deepEqual(fs.readdirSync(path.dirname(active)), ['acc_other.enc']);
+  } finally { fs.unlinkSync = unlink; app.dispose(); }
+});
+
+test('expiry timer closes window and clears pending enrollment without IPC', async () => {
+  const app = loadMain();
+  const schedule = global.setTimeout;
+  const clear = global.clearTimeout;
+  const timer = { unref() {} };
+  let expire;
+  let cleared = false;
+  try {
+    global.setTimeout = (callback, delay, ...args) => {
+      if (delay !== 300000) return schedule(callback, delay, ...args);
+      expire = callback;
+      return timer;
+    };
+    global.clearTimeout = handle => {
+      if (handle === timer) cleared = true;
+      else clear(handle);
+    };
+    const { result, event, read } = await open(app);
+    const window = app.child;
+    expire();
+    assert.equal(window.isDestroyed(), true);
+    assert.equal(cleared, true);
+    assert.equal((await result).ok, false);
+    assert.deepEqual(fs.readdirSync(path.join(app.userData, 'totp')), []);
+    assert.equal(read(event).ok, false);
+  } finally { app.dispose(); global.setTimeout = schedule; global.clearTimeout = clear; }
+});
+
+test('account removal keeps card until TOTP cleanup succeeds', () => {
+  const source = fs.readFileSync(require.resolve('../app'), 'utf8');
+  const remove = source.match(/    function removeAccountBrowser\(accId\) \{[\s\S]*?\n    \}/)[0];
+  const calls = [];
+  let cleanupPending = true;
+  const context = {
+    accountList: [{ id: accountId }, { id: 'acc_other' }],
+    window: { smTotp: { remove(id) { calls.push(id); return { ok: true, cleanupPending }; } } },
+    alert() { calls.push('alert'); },
+    document: { getElementById(id) { assert.equal(id, `card-${accountId}`); return { remove() { calls.push('card'); } }; } },
+    saveAccounts() { calls.push('save'); }
+  };
+  vm.createContext(context);
+  vm.runInContext(`${remove}\nremoveAccountBrowser('${accountId}');`, context);
+  assert.equal(context.accountList.length, 2);
+  assert.deepEqual(calls, [accountId, 'alert']);
+  cleanupPending = false;
+  vm.runInContext(`removeAccountBrowser('${accountId}');`, context);
+  assert.equal(context.accountList.length, 1);
+  assert.equal(context.accountList[0].id, 'acc_other');
+  assert.deepEqual(calls, [accountId, 'alert', accountId, 'card', 'save']);
+});
+
+test('rejects untrusted primary, unknown account and unavailable encryption', async () => {
+  const app = loadMain({ encryptionAvailable: false });
+  try {
+    const enroll = app.handlers.get('sm-totp:enroll');
+    assert.equal((await enroll(app.invalidEvent(), { accountId, mode: 'manual' })).ok, false);
+    assert.equal((await enroll(app.event(), { accountId: 'acc_unknown', mode: 'manual' })).ok, false);
+    assert.equal((await enroll(app.event(), { accountId, mode: 'generated' })).ok, false);
+    assert.equal(app.child, undefined);
+  } finally { app.dispose(); }
+});

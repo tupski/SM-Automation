@@ -3703,6 +3703,12 @@
       const selectedAccId = document.getElementById('desktop-card-selector').value;
       const containerWv = document.getElementById('desktop-webview-wrapper');
       if (!selectedAccId || !containerWv) return;
+      if (!accountList.some(account => account.id === accId)) return;
+      const removal = window.smTotp?.remove(accId);
+      if (!removal?.ok || removal.cleanupPending) {
+        alert('TOTP belum sepenuhnya terhapus. Coba hapus akun lagi.');
+        return;
+      }
 
       const desktopUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 

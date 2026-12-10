@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { generateTotp, decodeBase32 } = require('./modules/totp.js');
 
 let mainWindow;
 const MEDIA_STORAGE_DIR = 'media-library';
@@ -140,8 +141,130 @@ function registerMediaStorageIpc() {
   });
 }
 
+let totpWindow;
+let totpSecret;
+const pendingTotpFiles = new Map();
+const crypto = require('crypto');
+
+function getTotpPaths(accountId, transactionId) {
+  const root = path.resolve(app.getPath('userData'), 'totp');
+  const active = path.resolve(root, `${accountId}.enc`);
+  const pending = path.resolve(root, `${accountId}.${transactionId}.pending`);
+  if (!isWithin(root, active) || !isWithin(root, pending)) throw new Error('Invalid TOTP storage path.');
+  return { root, active, pending };
+}
+
+function rejectUntrustedTotpSender(event) {
+  const expectedUrl = require('node:url').pathToFileURL(path.join(__dirname, 'index.html')).href;
+  return !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
+    event.senderFrame !== mainWindow.webContents.mainFrame || !event.senderFrame || event.senderFrame.url !== expectedUrl;
+}
+
+function unlinkTotp(file) {
+  try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function cleanupPendingTotp(file) {
+  try { unlinkTotp(file); return true; } catch (_) { return false; }
+}
+
+function discardPendingTotp(transactionId) {
+  const pending = pendingTotpFiles.get(transactionId);
+  if (!pending) return true;
+  if (!cleanupPendingTotp(pending.file)) return false;
+  pendingTotpFiles.delete(transactionId);
+  return true;
+}
+
+function cleanupOrphanTotpFiles() {
+  const { root } = getTotpPaths('acc_cleanup', 'cleanup');
+  let entries;
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); }
+  catch (error) { return error.code === 'ENOENT'; }
+  let clean = true;
+  for (const entry of entries) {
+    if (!entry.isFile() || !/^acc_[a-z0-9_-]{1,80}(?:\.[a-f0-9]{32}\.pending|\.enc\.\d+\.(?:[a-f0-9]{32}|\d+)\.tmp)$/i.test(entry.name)) continue;
+    if (!cleanupPendingTotp(path.join(root, entry.name))) clean = false;
+  }
+  return clean;
+}
+
+function openTotpWindow(secret) {
+  if (totpWindow) totpWindow.destroy();
+  const window = new BrowserWindow({
+    parent: mainWindow, modal: true, show: false, width: 360, height: 220,
+    resizable: false, autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'modules', 'totp-window.cjs'),
+      partition: 'totp-display', sandbox: true, contextIsolation: true,
+      nodeIntegration: false, devTools: false
+    }
+  });
+  totpWindow = window;
+  totpSecret = secret;
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.once('ready-to-show', () => window.show());
+  window.once('closed', () => {
+    if (totpWindow !== window) return;
+    totpWindow = undefined;
+    totpSecret = undefined;
+  });
+  void window.loadFile(path.join(__dirname, 'modules', 'totp-window.html')).catch(() => {
+    if (!window.isDestroyed()) window.destroy();
+  });
+}
+
+function registerTotpIpc() {
+  const enrollment = require('./modules/totp-enrollment-main.cjs')({ ipcMain, BrowserWindow, safeStorage, session: require('electron').session, getParent() { return mainWindow; }, rejectUntrustedTotpSender, getTotpPaths, pendingTotpFiles, discardPendingTotp });
+  ipcMain.handle('sm-totp:display', (event, copy) => {
+    if (!totpWindow || event.sender !== totpWindow.webContents ||
+        event.senderFrame !== event.sender.mainFrame) return null;
+    const now = Date.now();
+    const code = generateTotp(totpSecret, now);
+    if (copy === true) clipboard.writeText(code);
+    return { code, seconds: Math.ceil((30000 - now % 30000) / 1000) };
+  });
+  ipcMain.on('sm-totp:code', (event, payload) => {
+    if (rejectUntrustedTotpSender(event)) { event.returnValue = { ok: false, error: 'Untrusted TOTP sender.' }; return; }
+    try {
+      const accountId = payload && payload.accountId;
+      if (typeof accountId !== 'string' || !/^acc_[a-z0-9_-]{1,80}$/i.test(accountId)) throw new Error('Invalid account ID.');
+      const file = path.resolve(app.getPath('userData'), 'totp', `${accountId}.enc`);
+      const root = path.resolve(app.getPath('userData'), 'totp');
+      if (!isWithin(root, file)) throw new Error('Invalid TOTP storage path.');
+      if (!fs.existsSync(file)) throw new Error('No TOTP secret saved for this account.');
+      const encryption = safeStorage;
+      if (!encryption.isEncryptionAvailable()) throw new Error('OS encryption is unavailable.');
+      const secret = encryption.decryptString(fs.readFileSync(file));
+      decodeBase32(secret);
+      openTotpWindow(secret);
+      event.returnValue = { ok: true };
+    } catch (_) { event.returnValue = { ok: false, error: 'TOTP generation failed.' }; }
+  });
+  ipcMain.on('sm-totp:remove', (event, payload) => {
+    if (rejectUntrustedTotpSender(event)) { event.returnValue = { ok: false, error: 'Untrusted TOTP sender.' }; return; }
+    try {
+      const accountId = payload && payload.accountId;
+      if (typeof accountId !== 'string' || !/^acc_[a-z0-9_-]{1,80}$/i.test(accountId)) throw new Error('Invalid account ID.');
+      const file = path.resolve(app.getPath('userData'), 'totp', `${accountId}.enc`);
+      const root = path.resolve(app.getPath('userData'), 'totp');
+      if (!isWithin(root, file)) throw new Error('Invalid TOTP storage path.');
+      let cleanupPending = enrollment.cancelAccount(accountId);
+      for (const [id, staged] of pendingTotpFiles) {
+        if (staged.accountId.toLowerCase() === accountId.toLowerCase() && !discardPendingTotp(id)) cleanupPending = true;
+      }
+      try {
+        unlinkTotp(file);
+        event.returnValue = { ok: true, cleanupPending };
+      } catch (_) { event.returnValue = { ok: false, error: 'TOTP removal failed.', cleanupPending }; }
+    } catch (_) { event.returnValue = { ok: false, error: 'TOTP removal failed.' }; }
+  });
+}
+
 function createWindow() {
   registerMediaStorageIpc();
+  registerTotpIpc();
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -156,13 +279,36 @@ function createWindow() {
     }
   });
 
-  mainWindow.loadFile('index.html');
+  mainWindow.webContents.once('destroyed', () => {
+    for (const transactionId of pendingTotpFiles.keys()) {
+      try { discardPendingTotp(transactionId); } catch (_) {}
+    }
+  });
+  return mainWindow.loadFile(path.join(__dirname, 'index.html'));
 }
 
-app.whenReady().then(createWindow);
+if (process.type === 'browser' || require.main === module) {
+  if (!app) throw new Error('Electron app API unavailable. Start with npm start.');
+  const ownsInstanceLock = app.requestSingleInstanceLock();
+  if (!ownsInstanceLock) {
+    app.exit(0);
+  } else {
+    app.on('second-instance', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    });
+    app.whenReady().then(() => {
+      if (!cleanupOrphanTotpFiles()) console.warn('TOTP staging cleanup incomplete.');
+      return createWindow();
+    }).catch(error => {
+      console.error('Electron startup failed:', error);
+      app.exit(1);
+    });
+  }
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
-
-module.exports = { getMediaStoragePaths, isWithin, collectMediaFiles, validateMediaEntries, readMediaMetadata, registerMediaStorageIpc };
+module.exports = { getMediaStoragePaths, isWithin, collectMediaFiles, validateMediaEntries, readMediaMetadata, registerMediaStorageIpc, registerTotpIpc, setMainWindowForTests: window => { mainWindow = window; } };

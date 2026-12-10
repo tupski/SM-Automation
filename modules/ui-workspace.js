@@ -919,7 +919,45 @@
   // =========================================================
   // SETTINGS & BACKUP UI
   // =========================================================
+  function renderTotpAccounts() {
+    const select = document.getElementById('totp-account');
+    if (!select) return;
+    const accounts = [];
+    if (typeof accountList !== 'undefined' && Array.isArray(accountList)) accounts.push(...accountList);
+    if (typeof platformAccounts !== 'undefined' && platformAccounts) Object.keys(platformAccounts).forEach(platform => (platformAccounts[platform] || []).forEach(account => accounts.push({ ...account, name: `${account.name} (${platform})` })));
+    const previous = select.value;
+    select.innerHTML = accounts.map(account => `<option value="${esc(account.id)}">${esc(account.name || account.id)}</option>`).join('');
+    if (accounts.some(account => account.id === previous)) select.value = previous;
+    const status = document.getElementById('totp-status');
+    if (status && !accounts.length) status.textContent = 'Tambahkan akun sebelum menyimpan TOTP.';
+  }
+
+  async function openTotpEnrollment(mode, button) {
+    const select = document.getElementById('totp-account');
+    const status = document.getElementById('totp-status');
+    if (!select.value) { status.textContent = 'Pilih akun Facebook.'; select.focus(); return; }
+    button.disabled = true;
+    try {
+      const result = await window.smTotp.enroll(select.value, mode);
+      status.textContent = result.ok ? 'TOTP tersimpan terenkripsi di perangkat ini.' : result.error;
+    } catch (_) { status.textContent = 'Penyiapan TOTP tidak tersedia. Coba lagi.'; }
+    finally { button.disabled = false; button.focus(); }
+  }
+
+  function showTotpCode() {
+    const status = document.getElementById('totp-status');
+    const result = window.smTotp && window.smTotp.code((document.getElementById('totp-account') || {}).value || '');
+    if (status) status.textContent = result && result.ok ? '' : (result && result.error) || 'Layanan TOTP tidak tersedia.';
+  }
+
+  function removeTotpSecret() {
+    const status = document.getElementById('totp-status');
+    const result = window.smTotp && window.smTotp.remove((document.getElementById('totp-account') || {}).value || '');
+    if (status) status.textContent = result && result.ok ? 'Secret TOTP dihapus dari perangkat ini.' : (result && result.error) || 'Layanan TOTP tidak tersedia.';
+  }
+
   function renderSettingsPage() {
+    renderTotpAccounts();
     const lEl = document.getElementById('set-stat-listings');
     const mEl = document.getElementById('set-stat-media');
     const aEl = document.getElementById('set-stat-accounts');
@@ -1099,6 +1137,10 @@
     init,
     setWorkspaceView,
     toggleSidebarCollapse,
+    renderTotpAccounts,
+    openTotpEnrollment,
+    showTotpCode,
+    removeTotpSecret,
     toggleSidebarSection,
     updateNavBadges,
     renderSidebarOpsSummary,

@@ -2,11 +2,29 @@
 
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('smMediaStorage', Object.freeze({
+function expose(name, api) {
+  Object.freeze(api);
+  if (process.contextIsolated) contextBridge.exposeInMainWorld(name, api);
+  else window[name] = api;
+}
+
+expose('smMediaStorage', {
   load() {
     return ipcRenderer.sendSync('sm-media-storage:load');
   },
   save(items) {
     return ipcRenderer.sendSync('sm-media-storage:save', items);
   }
-}));
+});
+
+expose('smTotp', {
+  enroll(accountId, mode) {
+    return ipcRenderer.invoke('sm-totp:enroll', { accountId, mode });
+  },
+  code(accountId) {
+    return ipcRenderer.sendSync('sm-totp:code', { accountId });
+  },
+  remove(accountId) {
+    return ipcRenderer.sendSync('sm-totp:remove', { accountId });
+  }
+});
