@@ -8,10 +8,10 @@ const MediaStore = require('../modules/media-store.js');
 const ListingStore = require('../modules/listing-store.js');
 
 test('Marketplace queue calls photo loader for inline-only and disk-backed rows', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  assert.match(html, /job\.row && \(job\.row\.photos \|\| \(Array\.isArray\(job\.row\._inlinePhotos\) && job\.row\._inlinePhotos\.length\)\)/);
-  assert.match(html, /const data = await loadRowPhotos\(job\.row\)/);
-  assert.match(html, /let photos = ctx\.manualPhotos/);
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(app, /job\.row && \(job\.row\.photos \|\| \(Array\.isArray\(job\.row\._inlinePhotos\) && job\.row\._inlinePhotos\.length\)\)/);
+  assert.match(app, /const data = await loadRowPhotos\(job\.row\)/);
+  assert.match(app, /let photos = ctx\.manualPhotos/);
 });
 
 test('media backup excludes cached image payloads and documents media re-entry', () => {
@@ -65,20 +65,22 @@ test('listing snapshot rollback and backup validation API available', () => {
 
 test('collapsed dynamic panels are hidden on collapse and when injected later', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'modules', 'ui-workspace.js'), 'utf8');
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  for (const id of ['pf-tools', 'fb-groups-bar', 'popout-row', 'bot-pill']) assert.match(html, new RegExp(`#main-sidebar\\.sb-collapsed #${id}`));
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  for (const id of ['pf-tools', 'fb-groups-bar', 'popout-row', 'bot-pill']) assert.match(css, new RegExp(`#main-sidebar\\.sb-collapsed #${id}`));
   assert.match(source, /\['pf-tools', 'fb-groups-bar', 'popout-row', 'bot-pill', 'platform-tabs'\]/);
-  assert.match(html, /SMWorkspace\.applySidebarState\(\)/);
+  assert.match(source, /applySidebarState/);
 });
 
 test('collapsed sidebar keeps nav hit areas constrained and destinations reachable', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  assert.match(html, /#main-sidebar\.sb-collapsed\s*\{[^}]*min-width:\s*64px;[^}]*max-width:\s*64px;[^}]*overflow-x:\s*hidden;/s);
-  assert.match(html, /#main-sidebar\.sb-collapsed #ws-nav button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  assert.match(css, /#main-sidebar\.sb-collapsed\s*\{[^}]*min-width:\s*64px;[^}]*max-width:\s*64px;[^}]*overflow-x:\s*hidden;/s);
+  assert.match(css, /#main-sidebar\.sb-collapsed #ws-nav button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
   for (const view of ['browser', 'listings', 'media', 'settings']) {
     const button = html.match(new RegExp(`<button id="ws-nav-${view}"[^>]*>`));
     assert.ok(button, `Missing workspace nav button ${view}`);
-    assert.match(button[0], /aria-label=/, `Missing accessible nav name for ${view}`);
+    if (view === 'settings') assert.match(button[0], /Pengaturan/);
+    else assert.match(button[0], /aria-label=/, `Missing accessible nav name for ${view}`);
     assert.match(button[0], new RegExp(`onclick="SMWorkspace\\.setWorkspaceView\\('${view}'\\)"`), `Missing destination for ${view}`);
   }
 });

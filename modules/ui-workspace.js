@@ -1,10 +1,10 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
-  } else {
-    root.SMWorkspace = factory();
+  const api = factory();
+  if (typeof module === 'object' && module.exports && typeof window === 'undefined') {
+    module.exports = api;
   }
-}(typeof self !== 'undefined' ? self : this, function () {
+  if (root) root.SMWorkspace = api;
+}(typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : this), function () {
   'use strict';
 
   const VIEW_KEY = 'sm_workspace_view';

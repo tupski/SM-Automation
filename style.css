@@ -1,111 +1,214 @@
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-}
+    .hidden { display: none !important; }
 
-body {
-  display: flex;
-  height: 100vh;
-  background-color: #f0f2f5;
-  color: #1c1e21;
-}
+    body {
+      background-color: #0d1b2a;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+    }
 
-/* SIDEBAR KIRI */
-.sidebar {
-  width: 250px;
-  background-color: #ffffff;
-  border-right: 1px solid #e4e6eb;
-  display: flex;
-  flex-direction: column;
-}
+    .browser-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 16px;
+      height: 100%;
+      overflow-y: auto;
+      padding-right: 6px;
+      padding-bottom: 20px;
+    }
 
-.brand {
-  padding: 20px;
-  border-bottom: 1px solid #e4e6eb;
-}
+    .browser-card {
+      background: #1b263b;
+      border: 1px solid #415a77;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      height: 680px;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    }
 
-.brand h2 {
-  color: #1877f2; /* FB Blue */
-  font-size: 20px;
-}
+    webview {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #ffffff;
+    }
 
-.menu {
-  display: flex;
-  flex-direction: column;
-  padding: 10px 0;
-}
 
-.nav-btn {
-  background: none;
-  border: none;
-  text-align: left;
-  padding: 14px 20px;
-  font-size: 15px;
-  cursor: pointer;
-  color: #050505;
-  transition: background 0.2s;
-}
+    /* ===== RUNNING LED PADA TEPI LAYAR ===== */
+    @property --led-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+    @keyframes ledSpin { to { --led-angle: 360deg; } }
+    @keyframes ledBreath { 0%,100% { opacity: .45; } 50% { opacity: 1; } }
+    @keyframes dotPulse { 0%,100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.6); opacity: .45; } }
 
-.nav-btn:hover {
-  background-color: #f2f2f2;
-}
+    .browser-grid { padding: 12px 14px 24px 12px; }
 
-.nav-btn.active {
-  background-color: #e7f3ff;
-  color: #1877f2;
-  font-weight: bold;
-  border-left: 4px solid #1877f2;
-}
+    /* Mode WhatsApp: sidebar kiri disembunyikan; bisa dibuka sementara lewat tombol pegangan di tepi kiri */
+    #main-sidebar.wa-overlay { position: fixed; left: 0; top: 0; bottom: 0; z-index: 60; box-shadow: 8px 0 30px rgba(0,0,0,.6); }
+    #wa-sb-toggle { position: fixed; left: 0; top: 50%; transform: translateY(-50%); z-index: 70; width: 14px; height: 56px;
+      border: 0; border-radius: 0 8px 8px 0; background: #16a34a; color: #fff; font-size: 9px; cursor: pointer; opacity: .55; display: none; align-items: center; justify-content: center; padding: 0; }
+    #wa-sb-toggle:hover { opacity: 1; width: 20px; }
 
-/* PANEL KANAN */
-.content-area {
-  flex: 1;
-  padding: 25px;
-  overflow-y: auto;
-}
+    .browser-card {
+      position: relative;
+      isolation: isolate;
+      --led-a: #38bdf8;   /* warna LED utama */
+      --led-b: #a78bfa;   /* warna LED sekunder */
+      --led-speed: 6s;
+      --led-opacity: .55;
+    }
+    /* Cincin LED: hanya tepi (mask), gradien berputar */
+    .browser-card::before {
+      content: '';
+      position: absolute;
+      inset: -3px;
+      border-radius: 13px;
+      padding: 3px;
+      background: conic-gradient(from var(--led-angle),
+        transparent 0deg, transparent 215deg,
+        var(--led-b) 280deg, var(--led-a) 330deg, #ffffff 355deg, transparent 360deg);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+      animation: ledSpin var(--led-speed) linear infinite;
+      opacity: var(--led-opacity);
+      pointer-events: none;
+      z-index: 3;
+    }
+    /* Cahaya lembut di luar tepi */
+    .browser-card::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 14px;
+      background: conic-gradient(from var(--led-angle),
+        transparent 0deg, transparent 230deg,
+        var(--led-b) 290deg, var(--led-a) 340deg, transparent 360deg);
+      filter: blur(9px);
+      animation: ledSpin var(--led-speed) linear infinite;
+      opacity: calc(var(--led-opacity) * .55);
+      pointer-events: none;
+      z-index: -1;
+    }
+    .browser-card.led-idle    { --led-a: #38bdf8; --led-b: #6366f1; --led-speed: 9s;   --led-opacity: .38; }
+    .browser-card.led-pending { --led-a: #fbbf24; --led-b: #f97316; --led-speed: 3.4s; --led-opacity: .9; }
+    .browser-card.led-running { --led-a: #22d3ee; --led-b: #34d399; --led-speed: 1.7s; --led-opacity: 1; }
+    .browser-card.led-done    { --led-a: #34d399; --led-b: #22c55e; --led-speed: 7s;   --led-opacity: .75; }
+    .browser-card.led-error   { --led-a: #f87171; --led-b: #ef4444; --led-speed: 2.4s; --led-opacity: 1; }
 
-.panel {
-  display: none;
-}
+    /* ===== RINGAN: LED tidak dianimasikan saat idle/selesai (hemat GPU & CPU) ===== */
+    .browser-card.led-idle::before, .browser-card.led-done::before { animation: none; --led-angle: 20deg; }
+    .browser-card.led-idle::after,  .browser-card.led-done::after  { display: none; }
+    .browser-card { contain: layout style; }
+    /* Saat publish: cahaya blur dibuat statis, cincin berputar bertahap (±12 fps, bukan 60 fps) */
+    .browser-card::after { animation: none; }
+    .browser-card.led-running::before, .browser-card.led-error::before { animation-timing-function: steps(24); }
+    .browser-card.led-pending::before { animation: none; --led-angle: 20deg; }
 
-.panel.active {
-  display: block;
-}
 
-.subtitle {
-  color: #65676b;
-  margin-bottom: 20px;
-  font-size: 14px;
-}
+    /* ===== PENGATURAN LED (ON/OFF, animasi, warna) ===== */
+    body.led-off .browser-card::before, body.led-off .browser-card::after { display: none !important; }
+    body.led-noanim .browser-card::before, body.led-noanim .browser-card::after { animation: none !important; }
+    /* Warna kustom: menimpa warna per-status, kecepatan & kecerahan status tetap dipakai */
+    body.led-custom .browser-card { --led-a: var(--cu-a); --led-b: var(--cu-b); }
+    body.led-rainbow .browser-card::before {
+      background: conic-gradient(from var(--led-angle),
+        transparent 0deg, transparent 200deg,
+        #ef4444 240deg, #f59e0b 262deg, #22c55e 284deg, #06b6d4 306deg, #6366f1 328deg, #ec4899 350deg, transparent 360deg);
+    }
+    .led-swatch { width: 22px; height: 22px; border-radius: 9999px; border: 2px solid #334155; cursor: pointer; transition: transform .12s, border-color .12s; }
+    .led-swatch:hover { transform: scale(1.12); }
+    .led-swatch.active { border-color: #fff; box-shadow: 0 0 0 2px #3b82f6; }
+    .led-sw-auto { background: conic-gradient(#fbbf24, #22d3ee, #34d399, #f87171, #fbbf24); }
+    .led-sw-rainbow { background: linear-gradient(90deg,#ef4444,#f59e0b,#22c55e,#06b6d4,#6366f1,#ec4899); }
+    .led-switch { position: relative; width: 36px; height: 20px; border-radius: 9999px; background: #475569; transition: background .15s; flex: none; cursor: pointer; border: 0; }
+    .led-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+    .led-switch.on { background: #10b981; }
+    .led-switch.on::after { transform: translateX(16px); }
 
-.card {
-  background: #ffffff;
-  padding: 20px;
-  border-radius: 8px;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-  max-width: 600px;
-}
+    /* Bar status kecil di bawah header kartu */
+    .card-status {
+      display: flex; align-items: center; gap: 6px;
+      padding: 2px 10px; font-size: 10px; font-weight: 600; line-height: 16px;
+      border-bottom: 1px solid rgba(65,90,119,.5); background: rgba(2,6,23,.65);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .card-status.hidden { display: none; }
+    .card-status .st-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .card-status .st-text { overflow: hidden; text-overflow: ellipsis; }
+    .card-status.st-pending { color: #fbbf24; } .card-status.st-pending .st-dot { background: #fbbf24; animation: dotPulse 1.2s ease-in-out infinite; }
+    .card-status.st-running { color: #22d3ee; } .card-status.st-running .st-dot { background: #22d3ee; animation: dotPulse .8s ease-in-out infinite; }
+    .card-status.st-done    { color: #34d399; } .card-status.st-done .st-dot    { background: #34d399; }
+    .card-status.st-error   { color: #f87171; } .card-status.st-error .st-dot   { background: #f87171; animation: dotPulse 1.6s ease-in-out infinite; }
 
-input, textarea {
-  width: 100%;
-  padding: 10px;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  margin-top: 5px;
-}
+    /* Garis LED berjalan pada tombol Publikasikan saat proses berjalan */
+    #publish-all-btn:disabled { background-image: linear-gradient(110deg, rgba(255,255,255,0) 30%, rgba(255,255,255,.28) 50%, rgba(255,255,255,0) 70%); background-size: 200% 100%; animation: btnShine 1.6s linear infinite; }
+    @keyframes btnShine { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 
-.btn-primary {
-  background-color: #1877f2;
-  color: white;
-  border: none;
-  padding: 10px 18px;
-  border-radius: 6px;
-  font-weight: bold;
-  cursor: pointer;
-}
+    @media (prefers-reduced-motion: reduce) {
+      .browser-card::before, .browser-card::after, #publish-all-btn:disabled { animation-duration: 40s; }
+      .card-status .st-dot { animation: none !important; }
+    }
 
-.btn-primary:hover {
-  background-color: #166fe5;
-}
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #415a77;
+      border-radius: 4px;
+    }
+
+    /* ===== SIDEBAR COLLAPSE & WORKSPACE UI ===== */
+    #main-sidebar {
+      transition: width 0.18s ease, padding 0.18s ease;
+    }
+    #main-sidebar.sb-collapsed {
+      width: 64px !important;
+      min-width: 64px;
+      max-width: 64px;
+      padding: 10px 8px !important;
+      overflow-x: hidden;
+    }
+    #main-sidebar.sb-collapsed > div:first-child,
+    #main-sidebar.sb-collapsed #ws-nav {
+      min-width: 0;
+      width: 100%;
+    }
+    #main-sidebar.sb-collapsed .sb-hide-collapsed,
+    #main-sidebar.sb-collapsed #pf-tools,
+    #main-sidebar.sb-collapsed #fb-groups-bar,
+    #main-sidebar.sb-collapsed #popout-row,
+    #main-sidebar.sb-collapsed #bot-pill {
+      display: none !important;
+    }
+    #main-sidebar.sb-collapsed #ws-nav button {
+      min-width: 44px;
+      min-height: 44px;
+      justify-content: center;
+      padding-left: 0;
+      padding-right: 0;
+    }
+    #main-sidebar.sb-collapsed #platform-tabs,
+    #main-sidebar.sb-collapsed #sb-sec-body-accounts {
+      display: none !important;
+    }
+
+    button, a[href], summary, select, input[type="checkbox"], input[type="radio"], label[for] { cursor: pointer; }
+    button:disabled, select:disabled, input:disabled { cursor: not-allowed; }
+    :focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
+    @media (max-width: 760px) {
+      body { height: 100dvh; }
+      #main-sidebar { width: 64px !important; padding: 10px 8px !important; }
+      #main-sidebar .sb-hide-collapsed, #main-sidebar #pf-tools, #main-sidebar #fb-groups-bar,
+      #main-sidebar #popout-row, #main-sidebar #bot-pill, #main-sidebar #platform-tabs,
+      #main-sidebar #sb-sec-body-accounts { display: none !important; }
+      #ws-nav button { min-height: 44px; justify-content: center; padding: 0; }
+      #ws-nav .sb-hide-collapsed { display: none; }
+      #main-sidebar { position: relative; z-index: 40; }
+      #listings-page, #media-page, #settings-page { min-width: 0; }
+      #listings-page > div, #media-page > div, #settings-page > div { padding-left: 12px; padding-right: 12px; }
+      #listings-page .overflow-auto { padding: 12px; }
+      #listings-page table { min-width: 760px; }
+      #listings-page .overflow-auto > div { overflow-x: auto; }
+      #med-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }

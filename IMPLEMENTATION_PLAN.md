@@ -2,7 +2,7 @@
 
 ## Status and scope
 
-Planning artifact only. No application implementation, dependency installation, database creation, live account/service access, or runtime/build test performed for this plan update. Root `AGENTS.md` states product requirements; this plan records existing repository evidence and a proposed phased path. Recheck source anchors before each implementation phase because line numbers can move.
+Structural-only frontend extraction approved by explicit user instruction. Keep existing UI, workflows, Electron settings, preload/IPC, IDs, globals, localStorage keys and automation unchanged. No broad rewrite or security migration authorized by this slice. The user explicitly approved proceeding despite plan-acceptance gates, which serves as acceptance for this scoped structural work only. Recheck source anchors before each implementation phase because line numbers can move.
 
 Supported platforms are Facebook, Instagram, Threads, and TikTok only. WhatsApp, myBCA, Carousell, and every other legacy integration are outside target scope and must be removed in a future migration only after dependency and regression checks establish safe removal. Keep current implementations until their removal phase is validated; do not extend them.
 
@@ -12,7 +12,7 @@ Supported platforms are Facebook, Instagram, Threads, and TikTok only. WhatsApp,
 
 - `package.json` selects CommonJS [`main.js`](main.js:1), with `npm start` as only script ([manifest](package.json:5)). It declares `xlsx` `^0.18.5`, Electron `^28.2.0`, and `electron-builder` `^24.9.0` ([manifest](package.json:12)); lockfile resolves Electron 28.3.3, electron-builder 24.13.3 and xlsx 0.18.5. No database driver or proxy driver is declared or resolved in the lockfile.
 - [`main.js`](main.js:6) creates a `BrowserWindow`, loads `index.html`, enables `nodeIntegration`, disables `contextIsolation`, and enables `webviewTag` ([options](main.js:13)). It has no explicit preload or IPC handlers; imported `ipcMain` is unused in inspected source. This is current behavior, not the target.
-- [`index.html`](index.html:9) is the active monolith. It contains inline application code, imports Tailwind from a remote CDN, directly uses Node `require`, defines UI and feature logic, persists state in `localStorage`, and embeds platform webviews. `renderer.js` only attaches basic navigation handlers ([`renderer.js`](renderer.js:1)); `style.css` and `renderer.js` are not the active HTML's main application implementation based on inspected references. `main.js.txt` is a text copy, not the package entry point.
+- At baseline, [`index.html`](index.html:9) contained inline application code and styles, imports Tailwind from a remote CDN, directly uses Node `require`, defines UI and feature logic, persists state in `localStorage`, and embeds platform webviews. Structural extraction now places CSS in root [`style.css`](style.css) and the former inline application script in root [`app.js`](app.js), loaded synchronously after the three existing module scripts to preserve globals and startup order. `renderer.js` remains legacy secondary code; `main.js.txt` is not the package entry point.
 
 ### Shared state and feature areas
 
@@ -65,9 +65,15 @@ Product roadmap includes Account Health Monitor, Content Calendar, Draft/Approva
 
 Proposed navigation: Dashboard, Accounts, Proxies, Content Manager, Media Library, Content Calendar, Queue Manager, Posting History, Analytics, Plugins, Settings. Include only implemented destinations in navigation; label unimplemented roadmap destinations as coming soon or omit them.
 
+### Structural-only extraction record
+
+The approved slice extracts the original inline style block verbatim to root `style.css` and inline application script verbatim to root `app.js`. Root `index.html` loads the stylesheet through a relative `file://`-compatible URL and loads `app.js` synchronously after `modules/listing-store.js`, `modules/media-store.js`, and `modules/ui-workspace.js`. Do not add asynchronous bootstrap, change `main.js` BrowserWindow preferences, alter preload/IPC, rewrite feature responsibilities, or change persisted keys as part of this slice. Follow-on domain modularization requires its own scoped review and behavior-level tests.
+
+Follow-up validation updates only tests and this plan. Tests compare baseline inline CSS/JavaScript from `git show HEAD:index.html` against extracted files after trimming boundary whitespace, and verify unique HTML IDs plus existence of local stylesheet/script references. This parity check assumes HEAD identifies unchanged extraction baseline; if baseline commit changes, update the reference intentionally. No additional decomposition of `app.js` was attempted because shared globals make ownership boundaries unsafe without broader behavioral coverage. Remaining debt: monolithic application script and inline event handlers remain; extraction parity and static checks do not establish runtime workflow parity. Electron smoke remains an attempted validation, not a release/package check.
+
 ## 3. Phases, dependencies and gates
 
-Phases proceed in this order. Each phase needs scope review before code changes; structural work needs plan acceptance under `AGENTS.md`. A failed gate stops migration of that slice; retain legacy path until discrepancy is resolved. No phase authorizes live accounts or service testing. SQLite driver and proxy implementation selection depend on compatibility assessment, and both must align with the current Electron/electron-builder toolchain unless approved changes establish otherwise.
+Phases proceed in this order. Each phase needs scope review before code changes; structural work needs plan acceptance under `AGENTS.md`. For the narrowly defined root frontend structural extraction recorded above, explicit user instruction to proceed is acceptance for that scope only. A failed gate stops migration of that slice; retain legacy path until discrepancy is resolved. No phase authorizes live accounts or service testing. SQLite driver and proxy implementation selection depend on compatibility assessment, and both must align with the current Electron/electron-builder toolchain unless approved changes establish otherwise.
 
 ### Phase 1: Electron architecture and security
 
@@ -173,7 +179,7 @@ Plan acceptance is required before structural implementation. Approve supported 
 
 ## 7. Source anchors inspected
 
-- Entry/config: [`package.json`](package.json:5), [`main.js`](main.js:6), [`main.js` web preferences](main.js:13), [`index.html` CDN](index.html:9).
+- Entry/config: [`package.json`](package.json:5), [`main.js`](main.js:6), [`main.js` web preferences](main.js:13), [`index.html` CDN](index.html:9), root [`style.css`](style.css), root [`app.js`](app.js).
 - Shared state and import: [`index.html`](index.html:1004), [`index.html`](index.html:1374), [`index.html`](index.html:1430), [`index.html`](index.html:1472), [`index.html`](index.html:1508).
 - Session/webview: [`index.html`](index.html:682), [`index.html`](index.html:1324), [`index.html`](index.html:1883), [`index.html`](index.html:3451), [`index.html`](index.html:5480).
 - Queues/workflows/reporting: [`index.html`](index.html:4033), [`index.html`](index.html:4054), [`index.html`](index.html:4724), [`index.html`](index.html:6719), [`index.html`](index.html:6968), [`index.html`](index.html:7231), [`index.html`](index.html:7463).

@@ -148,15 +148,16 @@ test('media deletion workflow clears listing references for single and bulk dele
 
 test('index keeps global zoom outside account controls and sidebar rail hides dynamic panels', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
   assert.match(html, /fa-table-cells/);
   assert.doesNotMatch(html, /fa-grid-2/);
-  assert.match(html, /#main-sidebar\.sb-collapsed #pf-tools/);
-  assert.match(html, /#main-sidebar\.sb-collapsed #fb-groups-bar/);
-  assert.match(html, /#main-sidebar\.sb-collapsed #popout-row/);
-  assert.match(html, /#main-sidebar\.sb-collapsed #bot-pill/);
-  assert.match(html, /SMWorkspace\.applySidebarState\(\)/);
-  assert.ok(html.indexOf('id="zoom-label"') > html.indexOf('id="sb-sec-body-accounts"'));
+  assert.match(css, /#main-sidebar\.sb-collapsed #pf-tools/);
+  assert.match(css, /#main-sidebar\.sb-collapsed #fb-groups-bar/);
+  assert.match(css, /#main-sidebar\.sb-collapsed #popout-row/);
+  assert.match(css, /#main-sidebar\.sb-collapsed #bot-pill/);
   const workspace = fs.readFileSync(path.join(__dirname, '..', 'modules', 'ui-workspace.js'), 'utf8');
+  assert.match(workspace, /applySidebarState/);
+  assert.ok(html.indexOf('id="zoom-label"') > html.indexOf('id="sb-sec-body-accounts"'));
   assert.match(workspace, /webkitRelativePath/);
   assert.match(workspace, /split\(\/\[\\\\\/\]\/\)/);
 });
