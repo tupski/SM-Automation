@@ -1597,7 +1597,7 @@
       // Tahap 5: simpan / terapkan bila tombolnya ada
       let saveButton = null;
       for (let i = 0; i < 12 && !saveButton; i++) {
-        saveButton = (await getCenter(SAVE_FINDER)) || (await run(buildCenterScript('confirm')));
+        saveButton = (await getCenter(SAVE_FINDER)) || (await run(buildLegacyCenterScript('confirm')));
         if (!saveButton) await wait(400);
       }
       if (saveButton) {
@@ -1802,7 +1802,64 @@
       return false;
     }
 
+    function marketplaceControl(kind, root = document, target = '') {
+      const labels = {
+        simpan: ['simpan', 'save', 'guardar'],
+        jual: ['jual', 'sell', 'vender'],
+        lewati: ['lewati', 'skip', 'omitir'],
+        confirm: ['simpan', 'save', 'guardar', 'terapkan', 'apply', 'aplicar', 'selesai', 'done', 'listo'],
+        unggah: ['unggah foto', 'upload photo', 'upload photos', 'subir foto', 'subir fotos'],
+        addphoto: ['tambahkan foto', 'tambah foto', 'add photo', 'add photos', 'añadir fotos', 'agregar fotos'],
+        publish: ['publikasikan', 'terbitkan', 'kirim', 'publish', 'publicar'],
+        category: ['pilih kategori', 'select category', 'select a category', 'seleccionar categoría', 'elige una categoría'],
+        option: [target],
+        preview: ['pratinjau', 'preview', 'vista previa'],
+        categoryPage: ['ubah kategori', 'change category', 'cambiar categoría'],
+        morePlaces: ['tawarkan di lebih banyak tempat', 'list in more places', 'publicar en más lugares'],
+        locationSearch: ['cari kota', 'search city', 'search for a city', 'buscar ciudad', 'buscar una ciudad', 'lokasi', 'location', 'ubicación']
+      };
+      const normalize = value => String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+      const allowed = (labels[kind] || []).map(normalize).filter(Boolean);
+      const buttons = 'button, [role="button"], input[type="submit"], a[href]';
+      let selector = buttons;
+      if (kind === 'category') selector += ', [role="combobox"]';
+      if (kind === 'option') selector += ', [role="option"]';
+      if (kind === 'addphoto') selector += ', label';
+      if (['preview', 'categoryPage', 'morePlaces'].includes(kind)) selector = 'h1, h2, [role="heading"], header';
+      if (kind === 'locationSearch') selector = 'input[type="text"], input[type="search"], input:not([type])';
+      const matches = Array.from(root.querySelectorAll(selector)).filter(el => {
+        if (el.matches(':disabled') || el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
+        if (kind === 'locationSearch' && el.readOnly) return false;
+        if (kind === 'addphoto' && el.tagName === 'LABEL' && el.control?.type !== 'file') return false;
+        const rect = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        if (rect.width <= 0 || rect.height <= 0 || style.visibility !== 'visible') return false;
+        const linked = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+          .map(id => document.getElementById(id)?.textContent || '').join(' ');
+        const text = kind === 'locationSearch' ? el.placeholder :
+          (el.tagName === 'INPUT' ? el.value : (el.innerText ?? el.textContent));
+        return [linked, el.getAttribute('aria-label'), text].some(value => allowed.includes(normalize(value)));
+      });
+      const unique = matches.filter(el => !matches.some(other => other !== el && other.contains(el)));
+      return { el: unique.length === 1 ? unique[0] : null, ambiguous: unique.length > 1 };
+    }
+
     function buildCenterScript(kind) {
+      return `(${marketplaceCenterInPage.toString()})(${marketplaceControl.toString()}, ${JSON.stringify(kind)})`;
+    }
+
+    function marketplaceCenterInPage(resolve, kind) {
+      const { el } = resolve(kind);
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center' });
+      const rect = el.getBoundingClientRect();
+      const x = Math.round(rect.left + rect.width / 2);
+      const y = Math.round(rect.top + rect.height / 2);
+      const hit = document.elementFromPoint(x, y);
+      return hit && el.contains(hit) ? { x, y } : null;
+    }
+
+    function buildLegacyCenterScript(kind) {
       return `(function() {
         function vis(el) {
           var r = el.getBoundingClientRect();
@@ -1880,18 +1937,12 @@
             window.__imgBase = document.images.length;
             var info = [];
 
-            function textOf(el) {
-              return ((el.innerText || el.textContent || '') + ' ' + (el.getAttribute('aria-label') || '')).trim().toLowerCase();
-            }
-
-            // Cari tombol/area "Tambahkan foto" (elemen paling dalam)
-            var cands = Array.from(document.querySelectorAll('label, div[role="button"], button, a, span, div')).filter(function(el) {
-              var t = textOf(el);
-              return t.length < 40 && (t.indexOf('tambahkan foto') > -1 || t.indexOf('tambah foto') > -1 || t.indexOf('add photo') > -1);
-            });
-            var addEl = cands.filter(function(el) {
-              return !cands.some(function(o) { return o !== el && el.contains(o); });
-            })[0] || null;
+            const resolve = ${marketplaceControl.toString()};
+            const upload = resolve('unggah');
+            const add = resolve('addphoto');
+            if (upload.ambiguous || (!upload.el && add.ambiguous)) return 'Target foto ambigu';
+            var addEl = upload.el || add.el;
+            if (!addEl) return 'Target foto tidak ditemukan';
 
             function fileInputsNear(el) {
               var res = [];
@@ -1911,8 +1962,8 @@
               var a = (i.getAttribute('accept') || '').toLowerCase();
               return !a || a.indexOf('image') > -1;
             }
-            var targets = (near.length ? near : allInputs).filter(imgOk);
-            if (!targets.length) targets = allInputs;
+            var targets = (near.length ? near : allInputs).filter(i => imgOk(i) && !i.matches(':disabled'));
+            if (targets.length > 1) return 'Input foto ambigu';
             info.push('input=' + allInputs.length + ' dekat=' + near.length + ' tombol=' + (addEl ? addEl.tagName : 'tidak ada'));
 
             function setFiles(input, list, useReactFallback) {
@@ -2069,17 +2120,18 @@
       var textEls = Array.from(document.querySelectorAll('label,div,span,p')).filter(vis);
       var labels = textEls.filter(function (e) {
         var t = norm(e.textContent);
-        return t === 'lokasi' || t === 'location';
+        return ['lokasi', 'location', 'ubicación'].includes(t);
       });
-      var label = labels.filter(function (e) {
+      var leafLabels = labels.filter(function (e) {
         return !labels.some(function (o) { return o !== e && e.contains(o); });
-      })[0];
-      if (!label) return null;
+      });
+      if (leafLabels.length !== 1) return null;
+      var label = leafLabels[0];
       var lr = label.getBoundingClientRect();
 
       // Batas bawah: label kolom berikutnya
       var limit = Infinity;
-      var nextLabels = ['keterangan', 'deskripsi', 'description', 'kondisi', 'condition', 'aktifkan komentar di tawaran'];
+      var nextLabels = ['keterangan', 'deskripsi', 'description', 'descripción', 'kondisi', 'condition', 'estado', 'aktifkan komentar di tawaran'];
       textEls.forEach(function (e) {
         if (nextLabels.indexOf(norm(e.textContent)) > -1) {
           var top = e.getBoundingClientRect().top;
@@ -2103,7 +2155,7 @@
       cands = cands.filter(function (e) {
         return !cands.some(function (o) { return o !== e && e.contains(o); });
       });
-      cands.sort(function (a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+      if (cands.length > 1) return null;
       var field = cands[0] || null;
 
       if (!field) {
@@ -2112,15 +2164,11 @@
           if (e.contains(label) || label.contains(e)) return false;
           var r = e.getBoundingClientRect();
           var t = norm(e.textContent);
-          return t && t !== 'lokasi' && t !== 'location' && t.length < 80 &&
+          return t && !['lokasi', 'location', 'ubicación'].includes(t) && t.length < 80 &&
             r.height >= 20 && r.height <= 100 && r.width > 80 && inRange(e) && (r.top - lr.bottom) <= 100;
         });
-        gen.sort(function (a, b) {
-          var ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-          if (Math.abs(ra.top - rb.top) > 4) return ra.top - rb.top;
-          return (rb.width * rb.height) - (ra.width * ra.height);
-        });
-        field = gen[0] || null;
+        var leaves = gen.filter(e => !gen.some(other => other !== e && e.contains(other)));
+        field = leaves.length === 1 ? leaves[0] : null;
       }
       if (!field) return null;
 
@@ -2164,18 +2212,16 @@
 
     // Kolom pencarian lokasi yang baru muncul setelah kolom Lokasi diklik (halaman/overlay pencarian),
     // atau kolom Lokasi itu sendiri bila memang berupa input yang bisa diketik
-    function findLocationSearchInputInPage() {
+    function findLocationSearchInputInPage(resolve) {
       function vis(el) {
         var r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return false;
         var s = getComputedStyle(el);
         return s.display !== 'none' && s.visibility !== 'hidden';
       }
-      var bad = ['hidden', 'checkbox', 'radio', 'file', 'submit', 'button', 'image'];
-      var inputs = Array.from(document.querySelectorAll('input,[contenteditable="true"],[role="textbox"]')).filter(function (e) {
-        return vis(e) && bad.indexOf(String(e.type || 'text').toLowerCase()) < 0;
-      });
-      var pick = inputs.filter(function (e) { return !e.hasAttribute('data-sm-pre'); })[0] || null;
+      var matched = resolve('locationSearch');
+      if (matched.ambiguous) return null;
+      var pick = matched.el && !matched.el.hasAttribute('data-sm-pre') ? matched.el : null;
       var source = 'baru';
       if (!pick) {
         var loc = document.querySelector('[data-sm-loc="1"]');
@@ -2659,7 +2705,7 @@
 
           for (let k = 0; k < 5 && !searchEl; k++) {
             await humanWait(700, sp);
-            searchEl = await run(inPage(findLocationSearchInputInPage));
+            searchEl = await run(`(${findLocationSearchInputInPage.toString()})(${marketplaceControl.toString()})`);
           }
         }
         if (!searchEl) return { ok: false, state: 'KOLOM_CARI_LOKASI_TIDAK_ADA' };
@@ -2918,65 +2964,70 @@
             }
 
             function findFormFields() {
-              const all = Array.from(document.querySelectorAll('input, textarea'))
-                .filter(i => !['hidden', 'checkbox', 'radio', 'file', 'submit', 'button', 'search', 'image'].includes(i.type))
-                .filter(isVisible);
-              const inputsOnly = all.filter(i => i.tagName === 'INPUT');
-
-              const looksPrice = i => /harga|price|\brp\b|idr/.test(labelTextFor(i));
-              const looksTitle = i => /apa yang anda jual|judul|title|what are you selling/.test(labelTextFor(i));
-              const looksLocation = i => /lokasi|location|kota/.test(labelTextFor(i));
-
-              let priceEl = inputsOnly.find(i => looksPrice(i) && !looksTitle(i))
-                         || inputsOnly.find(i => i.type === 'number' || i.type === 'tel')
-                         || inputsOnly.find(i => ['numeric', 'decimal'].includes(i.getAttribute('inputmode')))
-                         || inputsOnly.find(i => i.placeholder === '0' || i.value === '0');
-
-              let titleEl = inputsOnly.find(i => i !== priceEl && looksTitle(i))
-                         || inputsOnly.find(i => i !== priceEl && i.type === 'text' && !looksLocation(i) && !looksPrice(i));
-
-              // Fallback terakhir: kolom teks tepat setelah judul = harga
-              if (!priceEl && titleEl) {
-                const idx = inputsOnly.indexOf(titleEl);
-                priceEl = inputsOnly.slice(idx + 1).find(i => i.type === 'text' && !looksLocation(i)) || null;
+              const normalize = value => String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
+              const aliases = {
+                title: ['title', 'judul', 'apa yang anda jual', 'what are you selling', 'título'],
+                price: ['price', 'harga', 'rp', 'idr', 'precio'],
+                description: ['description', 'keterangan', 'deskripsi', 'descripción']
+              };
+              const candidates = Array.from(document.querySelectorAll('input, textarea')).filter(el =>
+                (el.tagName === 'TEXTAREA' || ['text', 'number', 'tel'].includes(el.type)) &&
+                !el.readOnly && !el.matches(':disabled') &&
+                !el.closest('[inert], [hidden], [aria-hidden="true"], [aria-disabled="true"]') && isVisible(el));
+              const ranked = candidates.map(el => {
+                const identifiers = [el.id, el.name].map(normalize);
+                const labelIds = (el.getAttribute('aria-labelledby') || '').trim().split(/\\s+/).filter(Boolean);
+                const linkedText = labelIds.map(id => document.getElementById(id)?.textContent || '').join(' ');
+                const labels = [linkedText, el.getAttribute('aria-label'),
+                  ...Array.from(el.labels || [], label => label.textContent)].map(normalize);
+                return { el, identifiers, labels, placeholder: normalize(el.placeholder) };
+              });
+              function resolve(key) {
+                const matches = ranked.filter(({ el }) => key === 'description' ? el.tagName === 'TEXTAREA' :
+                  el.tagName === 'INPUT' && (key !== 'title' || el.type === 'text'));
+                const tiers = [
+                  row => row.identifiers.includes(key),
+                  row => row.labels.some(label => aliases[key].includes(label)),
+                  row => aliases[key].includes(row.placeholder)
+                ];
+                for (const test of tiers) {
+                  const found = matches.filter(test);
+                  if (found.length) return { el: found.length === 1 ? found[0].el : null, ambiguous: found.length > 1 };
+                }
+                return { el: null, ambiguous: false };
               }
-
-              const descEl = all.find(i => i.tagName === 'TEXTAREA') || null;
-              return { titleEl, priceEl, descEl };
+              const title = resolve('title');
+              const price = resolve('price');
+              const desc = resolve('description');
+              const selected = [title.el, price.el, desc.el].filter(Boolean);
+              const scopes = new Set(selected.map(el => el.form));
+              return { titleEl: title.el, priceEl: price.el, descEl: desc.el,
+                ambiguous: title.ambiguous || price.ambiguous || desc.ambiguous ||
+                  new Set(selected).size !== selected.length || scopes.size > 1 };
             }
 
             // Layar belum login (halaman masuk Facebook): jangan isi apa pun
             if (document.querySelector('input[type="password"]')) return 'NOT_LOGGED_IN';
 
+            const resolveControl = ${marketplaceControl.toString()};
             const targetCategory = ${JSON.stringify(categoryTarget)};
             const targetLoc = ${JSON.stringify(location)};
 
             // Halaman "Pratinjau" setelah foto masuk: minta aplikasi menekan tombol Simpan
-            function findSimpanBtn() {
-              return Array.from(document.querySelectorAll('button, [role="button"], input[type="submit"], a, div, span'))
-                .find(el => {
-                  const t = (el.value || el.innerText || el.textContent || '').trim().toLowerCase();
-                  return (t === 'simpan' || t === 'save') && isVisible(el);
-                }) || null;
-            }
-            const isPreviewPage = Array.from(document.querySelectorAll('span, div, h1, h2, header'))
-              .some(e => (e.textContent || '').trim().toLowerCase() === 'pratinjau');
-            if (isPreviewPage && findSimpanBtn()) {
+            const photosExpected = ${photos.length > 0};
+            const preview = resolveControl('preview');
+            if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
+            if (photosExpected && preview.el) {
+              if (!resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
               sessionStorage.setItem('__mpPhotoSaved', '1');
               window.__photosDone = true;
               return 'PHOTO_PREVIEW';
             }
 
             // Kotak dialog "Tambahkan foto" berisi tombol "Unggah foto": minta aplikasi menekannya (klik asli)
-            const photosExpected = ${photos.length > 0};
-            function findUnggahBtn() {
-              return Array.from(document.querySelectorAll('button, [role="button"], a, div, span'))
-                .find(el => {
-                  const t = (el.innerText || el.textContent || '').trim().toLowerCase();
-                  return (t === 'unggah foto' || t === 'upload photo' || t === 'upload photos') && isVisible(el);
-                }) || null;
-            }
-            if (photosExpected && sessionStorage.getItem('__mpPhotoSaved') !== '1' && findUnggahBtn()) {
+            const upload = resolveControl('unggah');
+            if (photosExpected && upload.ambiguous) return 'WAITING_PHOTO_UPLOAD';
+            if (photosExpected && sessionStorage.getItem('__mpPhotoSaved') !== '1' && upload.el) {
               if (!window.__pendingPhotoFiles) { window.__photosDone = false; return 'NEED_PHOTOS'; }
               if (window.__pendingPhotoUsed) {
                 if (Date.now() - (window.__pendingUsedAt || 0) > 8000) {
@@ -2988,33 +3039,25 @@
               return 'PHOTO_UPLOAD_MODAL';
             }
 
-            const headerTextCheck = Array.from(document.querySelectorAll('span, div, h1, header'))
-              .some(e => (e.textContent || '').includes('Tawarkan di lebih banyak tem'));
-
-            if (headerTextCheck || document.querySelector('input[type="checkbox"], label')) {
-              const skipBtn = Array.from(document.querySelectorAll('a, button, div[role="button"], span'))
-                .find(el => (el.textContent || '').trim().toLowerCase() === 'lewati');
-
-              if (skipBtn && !window.__skipClickAttempted) {
-                window.__skipClickAttempted = true;
-                simulateClick(skipBtn);
-                if (skipBtn.parentElement) simulateClick(skipBtn.parentElement);
-                return 'SKIPPED';
-              }
+            const morePlaces = resolveControl('morePlaces');
+            if (morePlaces.ambiguous) return 'WAITING_SKIP';
+            if (morePlaces.el) {
+              const skipBtn = resolveControl('lewati').el;
+              if (!skipBtn || window.__skipClickAttempted) return 'WAITING_SKIP';
+              window.__skipClickAttempted = true;
+              simulateClick(skipBtn);
+              return 'SKIPPED';
             }
 
-            const isCategoryPage = Array.from(document.querySelectorAll('span, div, h1, header'))
-              .some(e => e.textContent.trim() === 'Ubah Kategori');
-
-            if (isCategoryPage) {
+            const categoryPage = resolveControl('categoryPage');
+            if (categoryPage.ambiguous) return 'WAITING_CATEGORY_RETURN';
+            if (categoryPage.el) {
               if (!window.__categoryClickAttempted) {
-                const allClickables = Array.from(document.querySelectorAll('div, span, button, a'));
-                const optionEl = allClickables.find(el => (el.textContent || '').trim() === targetCategory);
+                const optionEl = resolveControl('option', document, targetCategory).el;
 
                 if (optionEl) {
                   window.__categoryClickAttempted = true;
                   simulateClick(optionEl);
-                  if (optionEl.parentElement) simulateClick(optionEl.parentElement);
                   return 'CATEGORY_CLICKED';
                 }
               }
@@ -3022,14 +3065,10 @@
             }
 
             // Halaman pencarian lokasi ditangani aplikasi (klik & ketik asli), bukan skrip ini
-            const onLocationPicker = !!document.querySelector('input[placeholder*="Cari kota"], input[aria-label*="Lokasi"], input[type="search"]') &&
-              !Array.from(document.querySelectorAll('span, div, a, button')).some(e => {
-                const t = (e.textContent || '').trim().toLowerCase();
-                return (t === 'tawaran baru' || t === 'publikasikan') && isVisible(e);
-              });
-            if (onLocationPicker) return 'WAITING_LOCATION_PICKER';
-
             const fields = findFormFields();
+            const locationSearch = resolveControl('locationSearch');
+            if (locationSearch.ambiguous) return 'WAITING_LOCATION_CONTROL';
+            if (locationSearch.el && !fields.titleEl && !fields.ambiguous) return 'WAITING_LOCATION_PICKER';
             const titleEl = fields.titleEl;
             const priceEl = fields.priceEl;
             const descEl = fields.descEl;
@@ -3039,6 +3078,10 @@
 
             const targetTitle = ${JSON.stringify(title)};
             const targetDesc = ${JSON.stringify(desc)};
+            if (fields.ambiguous || ((titleEl || priceEl || descEl) && (!titleEl || !priceEl || (targetDesc && !descEl)))) {
+              window.__typePlan = null;
+              return 'WAITING_LISTING_FIELDS';
+            }
             const attempts = window.__typeAttempts || {};
             const normNl = s => String(s == null ? '' : s).replace(/\\r\\n/g, '\\n').trim();
 
@@ -3091,12 +3134,11 @@
                 else { planType('desc', descEl, targetDesc); return 'NEED_TYPING'; }
               }
 
-              const categoryPicker = Array.from(document.querySelectorAll('div, span, button'))
-                .find(el => (el.textContent || '').trim() === 'Pilih');
-
-              if (categoryPicker && !window.__categoryClickAttempted) {
-                simulateClick(categoryPicker);
-                if (categoryPicker.parentElement) simulateClick(categoryPicker.parentElement);
+              const categoryPicker = resolveControl('category', titleEl.form || document);
+              if (categoryPicker.ambiguous || (categoryPicker.el && window.__categoryClickAttempted)) return 'WAITING_CATEGORY_RETURN';
+              if (categoryPicker.el && !targetCategory) return 'WAITING_CATEGORY_RETURN';
+              if (categoryPicker.el) {
+                simulateClick(categoryPicker.el);
                 return 'OPENING_CATEGORY_MENU';
               }
 
@@ -3107,11 +3149,7 @@
               // Cek ulang lokasi tepat sebelum publikasi (form bisa mengembalikan lokasi bawaan)
               if (targetLoc && !window.__locVerified) return 'VERIFY_LOCATION';
 
-              const allBtns = Array.from(document.querySelectorAll('input[type="submit"], button, div[role="button"]'));
-              const pubBtn = allBtns.find(el => {
-                const txt = (el.value || el.innerText || el.textContent || '').trim().toLowerCase();
-                return txt === 'publikasikan' || txt.includes('publikasikan') || txt === 'terbitkan' || txt === 'kirim';
-              });
+              const pubBtn = resolveControl('publish', titleEl.form || document).el;
 
               if (pubBtn) {
                 if (digitsOf(priceEl.value) !== targetPrice) return 'PRICE_RETRY';
@@ -3127,8 +3165,9 @@
             if (!isNavigating) {
               sessionStorage.setItem('__isNavigatingToSell', 'true');
          
-              const sellBtn = Array.from(document.querySelectorAll('a, button, div[role="button"]'))
-                .find(el => (el.innerText || el.textContent || '').trim().toLowerCase() === 'jual');
+              const sell = resolveControl('jual');
+              if (sell.ambiguous) return 'WAITING_SELL_CONTROL';
+              const sellBtn = sell.el;
 
               if (sellBtn) {
                 simulateClick(sellBtn);
@@ -3289,7 +3328,8 @@
           if (status === 'VERIFY_LOCATION') {
             // Lokasi teratas hasil pencarian diterima apa adanya; tidak diketik / dipilih ulang
             const fld = await safeExec(wv, inPage(findListingLocationFieldInPage), 12000);
-            if (!(fld && locOk(fld.text, String(d.location).toLowerCase().replace(/\s+/g, ' ').trim()))) {
+            if (!fld) { result = 'GAGAL: lokasi'; break; }
+            if (!locOk(fld.text, String(d.location).toLowerCase().replace(/\s+/g, ' ').trim())) {
               log(`ℹ️ Lokasi di form \"${fld ? fld.text : '?'}\" (ketikan: \"${d.location}\") → memakai hasil teratas, tidak diulang`);
             }
             await safeExec(wv, 'window.__locVerified = true;');
@@ -3309,15 +3349,7 @@
               log(`📍 Lokasi "${d.location}" (${res.state})${res.shown ? ' → tampil: ' + res.shown : ''}`);
             } else {
               log(`⚠️ Lokasi "${d.location}" gagal (${res.state}); tidak diketik ulang`);
-              if (res.state === 'TIMEOUT_LOKASI') {
-                locationFailed = true;
-                log('❌ Lokasi macet (timeout), iklan diulang dari awal');
-              } else {
-                // Tidak mengetik lagi: kembali ke form dan lanjut dengan lokasi yang tampil sekarang
-                const back = await recoverFromPicker(wv, sp);
-                log(back ? '↩️ Kembali ke form, lanjut dengan lokasi saat ini' : '↩️ Belum kembali ke form, lanjut dari halaman saat ini');
-                await safeExec(wv, "window.__locationDone = true; window.__locVerified = true; sessionStorage.setItem('__smLocDone', '1');");
-              }
+              locationFailed = true;
             }
           }
           if (status === 'NEED_PHOTOS' || status === 'NEED_PHOTOS_RETRY') {
@@ -3326,12 +3358,10 @@
             log(res);
             // Klik asli pada "Tambahkan foto" supaya Facebook memicu pemilihan file (yang sudah dicegat)
             await humanWait(300, sp);
-            let addPt = await safeExec(wv, buildCenterScript('unggah'));
-            let addLabel = 'Unggah foto';
-            if (!addPt) {
-              addPt = await safeExec(wv, buildCenterScript('addphoto'));
-              addLabel = 'Tambahkan foto';
-            }
+            if (/^(Target foto|Input foto)/.test(res || '')) { result = 'GAGAL: foto'; break; }
+            const uploadControl = await safeExec(wv, `(${marketplaceControl.toString()})('unggah').el !== null`);
+            const addLabel = uploadControl ? 'Unggah foto' : 'Tambahkan foto';
+            const addPt = await safeExec(wv, buildCenterScript(uploadControl ? 'unggah' : 'addphoto'));
             if (addPt && realClickWebview(wv, addPt)) {
               log(`Klik asli "${addLabel}"`);
             } else {
