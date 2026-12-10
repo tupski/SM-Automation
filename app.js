@@ -3484,6 +3484,34 @@
       }
     }
 
+    function marketplaceQueueAccounts(accounts, rows) {
+      const snapshots = rows.map(row => row?.facebookTargetAccountIds);
+      const first = snapshots.find(ids => ids !== undefined);
+      if (first === undefined) return accounts.slice();
+      if (!Array.isArray(first) || !first.length) throw new Error('Pilih akun target Facebook untuk listing.');
+      const selected = new Set(first);
+      if (snapshots.some(ids => !Array.isArray(ids) || ids.length !== selected.size || new Set(ids).size !== selected.size || ids.some(id => !selected.has(id)))) {
+        throw new Error('Antrean ini memerlukan target akun Facebook yang sama untuk semua listing.');
+      }
+      const available = new Map();
+      for (const group of FB_GROUPS) {
+        const members = group.id === FB_ACTIVE ? accounts : JSON.parse(localStorage.getItem(fbAccKey(group.id)) || '[]');
+        if (!Array.isArray(members)) throw new Error('Daftar akun Facebook tidak valid.');
+        for (const account of members) {
+          if (!selected.has(account?.id)) continue;
+          const views = document.querySelectorAll('#' + CSS.escape('wv-' + account.id));
+          const grid = document.getElementById(fbGridId(group.id));
+          if (available.has(account.id) || !fbAllowed(group.id) || account.disabled === true ||
+              account.enabled === false || account.active === false || views.length !== 1 || !grid?.contains(views[0])) {
+            throw new Error('Target akun Facebook tidak unik, tidak aktif, atau belum dibuka di jendela ini.');
+          }
+          available.set(account.id, account);
+        }
+      }
+      if (available.size !== selected.size) throw new Error('Target akun Facebook tidak tersedia.');
+      return first.map(id => available.get(id));
+    }
+
     async function postToAllBrowsers() {
       // Hanya satu proses pada satu waktu: dua proses di layar yang sama membuat teks terketik dobel
       if (currentRun && !currentRun.finished) {
@@ -3511,8 +3539,14 @@
 
       const sp = getSpeed(); // mode kecepatan dikunci selama proses ini berjalan
 
-      // SEMUA layar ikut. Layar yang belum login / belum siap berstatus PENDING dan dicoba terus sampai berjalan
-      const activeAccounts = accountList.slice();
+      let activeAccounts;
+      try {
+        const rows = mode === 'manual' ? [excelRows[currentExcelIndex]] : excelRows.slice(currentExcelIndex);
+        activeAccounts = marketplaceQueueAccounts(accountList, rows);
+      } catch (error) {
+        alert(error.message);
+        return;
+      }
       if (activeAccounts.length === 0) {
         alert('Belum ada layar akun. Tambahkan layar akun terlebih dahulu.');
         return;
@@ -3551,7 +3585,8 @@
       const modeLabel = { manual: 'Manual (form)', all: 'Tiap layar memproses semua baris', split: 'Baris dibagi antar layar' }[mode];
       logPhoto('SISTEM', `▶️ Mode: ${modeLabel}. ${activeAccounts.length} layar berjalan serentak`);
       activeAccounts.forEach((acc, i) => logPhoto(acc.name, `Antrean: ${queues[i].length} iklan`));
-      const readyNow = await getActiveAccounts();
+      const readyFlags = await Promise.all(activeAccounts.map(account => isAccountLoggedIn(account.id)));
+      const readyNow = activeAccounts.filter((_, index) => readyFlags[index]);
       activeAccounts.filter(a => !readyNow.includes(a)).forEach(a => {
         logPhoto(a.name, '⏳ Pending: belum login / belum siap, dicoba terus sampai berjalan');
         setCardState(a.id, 'pending', 'Pending · menunggu layar siap…');
@@ -4722,7 +4757,8 @@
 
     window.smLoadRowsToMarketplace = function (rows) {
       if (!Array.isArray(rows) || !rows.length) return;
-      excelRows = rows.slice();
+      excelRows = rows.map(row => ({ ...row, facebookTargetAccountIds: Array.isArray(row.facebookTargetAccountIds)
+        ? Object.freeze([...row.facebookTargetAccountIds]) : row.facebookTargetAccountIds }));
       excelBaseDir = '';
       currentExcelIndex = 0;
       const modeEl = document.getElementById('excel-mode');

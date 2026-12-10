@@ -1,5 +1,5 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) {
+  if (typeof module === 'object' && module.exports && typeof window === 'undefined') {
     module.exports = factory();
   } else {
     root.SMMediaStore = factory();

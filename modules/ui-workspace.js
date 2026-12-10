@@ -18,6 +18,7 @@
   let selectedMediaIds = new Set();
   let editingListingId = null;
   let editorMediaIds = [];
+  let editorPhotos = [];
   let mediaPickerCallback = null;
   let mediaPickerSelected = [];
 
@@ -185,6 +186,229 @@
     };
   }
 
+  function facebookTargetCatalog(storage) {
+    const accounts = new Map();
+    const read = key => JSON.parse(storage.getItem(key) || '[]');
+    const groups = read('sm_fb_groups');
+    if (!Array.isArray(groups)) throw new Error('Daftar grup Facebook tidak valid.');
+    for (const group of groups.length ? groups : [{ id: 'g1', name: 'Facebook 1' }]) {
+      if (!group || typeof group.id !== 'string' || !group.id) continue;
+      const rows = read(group.id === 'g1' ? 'fb_multi_grid_accounts' : `fb_multi_grid_accounts_${group.id}`);
+      if (!Array.isArray(rows)) throw new Error('Daftar akun Facebook tidak valid.');
+      for (const row of rows) {
+        if (!row || typeof row.id !== 'string' || !row.id.trim()) continue;
+        const account = accounts.get(row.id) || { id: row.id, labels: new Set(), active: false };
+        account.labels.add(`${row.name || row.id} (${group.name || group.id})`);
+        account.active ||= row.disabled !== true && row.enabled !== false && row.active !== false;
+        accounts.set(row.id, account);
+      }
+    }
+    return accounts;
+  }
+
+  function facebookTargetLabel(ids, accounts) {
+    if (!Array.isArray(ids)) return 'Belum diatur';
+    const activeCount = ids.filter(id => accounts.get(id)?.active).length;
+    const unavailable = ids.length - activeCount;
+    const eligibleCount = [...accounts.values()].filter(account => account.active).length;
+    if (activeCount && !unavailable && activeCount === eligibleCount) return `Semua (${ids.length})`;
+    return `${ids.length} akun${unavailable ? ` · ${unavailable} tidak tersedia` : ''}`;
+  }
+
+  function openFacebookTargets(trigger) {
+    const store = window.SMListingStore;
+    const id = trigger.dataset.facebookTargets;
+    const listing = store.getById(id);
+    if (!listing) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'w-[min(32rem,92vw)] max-h-[90vh] overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-200 backdrop:bg-black/70';
+    dialog.setAttribute('aria-labelledby', 'fb-target-heading');
+    dialog.innerHTML = `<form class="space-y-3">
+      <h2 id="fb-target-heading" class="text-sm font-bold text-white">Target akun Facebook</h2>
+      <p class="text-xs text-slate-400"></p>
+      <label class="block text-xs">Cari nama, grup, atau ID akun
+        <input type="search" autofocus class="mt-1 block w-full rounded border border-slate-600 bg-slate-800 p-2">
+      </label>
+      <div class="flex flex-wrap gap-2 text-xs">
+        <button type="button" class="rounded bg-slate-700 px-3 py-2">Pilih semua akun aktif</button>
+        <button type="button" class="rounded bg-slate-700 px-3 py-2">Kosongkan semua</button>
+      </div>
+      <p role="status" class="text-xs text-slate-300"></p>
+      <div class="max-h-56 space-y-1 overflow-auto"></div>
+      <p role="alert" class="text-xs text-red-300"></p>
+      <div class="flex justify-end gap-2 text-xs">
+        <button type="button" class="rounded bg-slate-700 px-3 py-2">Batal</button>
+        <button type="submit" class="rounded bg-blue-700 px-3 py-2 text-white">Simpan</button>
+      </div>
+    </form>`;
+    dialog.querySelector('h2 + p').textContent = `${listing.title || 'Tanpa judul'} · Pilihan tidak mengikuti akun baru. Status aktif hanya berdasarkan data lokal, bukan status login.`;
+    const search = dialog.querySelector('input');
+    const results = dialog.querySelector('[role="status"]');
+    const list = results.nextElementSibling;
+    const error = dialog.querySelector('[role="alert"]');
+    const [selectAll, clearAll, cancel, save] = dialog.querySelectorAll('button');
+    const initial = listing.facebookTargetAccountIds;
+    const selected = new Set(initial || []);
+    let accounts;
+    try { accounts = facebookTargetCatalog(window.localStorage); } catch (e) {
+      accounts = new Map();
+      error.textContent = 'Daftar akun tidak dapat dibaca. Pilihan tidak dapat diubah.';
+      selectAll.disabled = clearAll.disabled = save.disabled = true;
+    }
+    function updateStatus(visible) {
+      results.textContent = `${selected.size} dipilih · ${visible} ditampilkan${!initial ? ' · sebelumnya belum diatur' : ''}`;
+    }
+    function renderChoices() {
+      const query = search.value.trim().toLowerCase();
+      list.replaceChildren();
+      for (const accountId of new Set([...accounts.keys(), ...selected])) {
+        const account = accounts.get(accountId);
+        if (!account?.active && !selected.has(accountId)) continue;
+        const name = account ? [...account.labels].join(' / ') : 'Akun tidak ditemukan';
+        if (!`${name} ${accountId}`.toLowerCase().includes(query)) continue;
+        const label = document.createElement('label');
+        label.className = 'flex gap-2 rounded bg-slate-800 p-2 text-xs break-all';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = selected.has(accountId);
+        check.disabled = save.disabled;
+        check.addEventListener('change', () => {
+          if (check.checked) selected.add(accountId);
+          else selected.delete(accountId);
+          updateStatus(list.children.length);
+        });
+        label.append(check, `${name} · ${accountId}${account?.active ? '' : ' · Tidak tersedia'}`);
+        list.append(label);
+      }
+      updateStatus(list.children.length);
+    }
+    search.addEventListener('input', renderChoices);
+    selectAll.addEventListener('click', () => {
+      for (const account of accounts.values()) if (account.active) selected.add(account.id);
+      renderChoices();
+    });
+    clearAll.addEventListener('click', () => { selected.clear(); renderChoices(); });
+    cancel.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('submit', event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      const saved = store.update(id, { facebookTargetAccountIds: [...selected] });
+      if (!saved) { error.textContent = 'Gagal menyimpan pilihan akun Facebook.'; return; }
+      dialog.close();
+      trigger.querySelector('span').textContent = facebookTargetLabel(saved.facebookTargetAccountIds, accounts);
+    });
+    dialog.addEventListener('close', () => { dialog.remove(); trigger.focus(); }, { once: true });
+    renderChoices();
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function listingEditButton(item, field, label, value, classes = '') {
+    return `<button type="button" aria-haspopup="dialog" data-listing-id="${esc(item.id)}" data-listing-field="${field}" aria-label="${label}: ${esc(item.title || 'Tanpa judul')}" class="rounded text-left hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300 ${classes}">${value}</button>`;
+  }
+
+  function openInlineListingEditor(trigger) {
+    const { listingId, listingField: field } = trigger.dataset;
+    const store = window.SMListingStore;
+    const item = store.getById(listingId);
+    const labels = { title: 'Judul', category: 'Kategori', price: 'Harga', location: 'Lokasi', photos: 'Foto' };
+    if (!item || !Object.hasOwn(labels, field)) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'w-[min(32rem,92vw)] max-h-[90vh] overflow-auto rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-200 backdrop:bg-black/70';
+    dialog.setAttribute('aria-labelledby', 'listing-inline-heading');
+    dialog.innerHTML = `<form class="space-y-3">
+      <h2 id="listing-inline-heading" class="text-sm font-bold text-white">Ubah ${labels[field]}</h2>
+      <div data-fields class="space-y-2"></div>
+      <p role="alert" class="text-xs text-red-300"></p>
+      <div class="flex justify-end gap-2">
+        <button type="button" class="rounded bg-slate-700 px-3 py-2">Batal</button>
+        <button type="submit" class="rounded bg-blue-600 px-3 py-2 text-white">Simpan</button>
+      </div>
+    </form>`;
+    const fields = dialog.querySelector('[data-fields]');
+    const error = dialog.querySelector('[role="alert"]');
+    const form = dialog.querySelector('form');
+    let readPatch;
+    const groupPrice = digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    if (field === 'photos') {
+      const media = new Map((window.SMMediaStore?.getAll() || []).map(photo => [photo.id, photo]));
+      fields.innerHTML = '<fieldset class="space-y-2"><legend>Foto terpilih dan pustaka media</legend></fieldset>';
+      const options = fields.querySelector('fieldset');
+      const selectedIds = item.mediaIds || [];
+      const paths = item.photoPaths || [];
+      function choice(text, checked) {
+        const label = document.createElement('label');
+        label.className = 'flex items-start gap-2 break-all';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.checked = checked;
+        label.append(input, document.createTextNode(text));
+        options.append(label);
+        return input;
+      }
+      const ids = [...new Set([...selectedIds, ...media.keys()])];
+      const mediaChoices = ids.map(id => choice(media.get(id)?.name || `Referensi media: ${id}`, selectedIds.includes(id)));
+      const pathChoices = paths.map(path => choice(path, true));
+      if (!ids.length && !paths.length) options.append('Belum ada foto. Tambahkan foto melalui Pustaka Media.');
+      readPatch = () => ({ mediaIds: ids.filter((_, i) => mediaChoices[i].checked), photoPaths: paths.filter((_, i) => pathChoices[i].checked) });
+    } else {
+      const control = document.createElement(field === 'category' ? 'select' : 'input');
+      control.id = 'listing-inline-value';
+      control.className = 'w-full rounded border border-slate-600 bg-slate-800 px-3 py-2';
+      control.autofocus = true;
+      const label = document.createElement('label');
+      label.htmlFor = control.id;
+      label.textContent = field === 'price' ? 'Harga (Rp, rupiah bulat)' : labels[field];
+      fields.append(label, control);
+      if (field === 'category') {
+        for (const category of new Set([item.category, ...store.getCategories()])) control.add(new Option(category, category));
+      }
+      control.value = String(item[field] ?? '');
+      if (field === 'price') {
+        control.inputMode = 'numeric';
+        control.value = groupPrice(control.value);
+        control.addEventListener('input', () => {
+          if (!/^[\d.]*$/.test(control.value)) return;
+          const count = control.value.slice(0, control.selectionStart).replace(/\./g, '').length;
+          const next = groupPrice(control.value.replace(/\./g, ''));
+          control.value = next;
+          let caret = 0;
+          for (let left = count; left > 0 && caret < next.length; caret++) if (next[caret] !== '.') left--;
+          control.setSelectionRange(caret, caret);
+        });
+      }
+      readPatch = () => {
+        const value = control.value.trim();
+        if (field === 'title' && !value) throw new Error('Judul wajib diisi.');
+        if (field !== 'price') return { [field]: value };
+        const price = Number(value.replace(/\./g, ''));
+        if (!/^\d+(?:\.\d{3})*$/.test(value) || !Number.isSafeInteger(price)) throw new Error('Masukkan harga rupiah bulat yang valid.');
+        return { price };
+      };
+    }
+    let saved = false;
+    form.querySelector('button[type="button"]').addEventListener('click', () => dialog.close());
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      try {
+        if (!store.update(listingId, readPatch())) throw new Error('Gagal menyimpan perubahan listing.');
+        saved = true;
+        dialog.close();
+      } catch (err) { error.textContent = err.message; }
+    });
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (!saved) { trigger.focus(); return; }
+      renderListingsPage();
+      updateNavBadges();
+      const replacement = Array.from(document.querySelectorAll('[data-listing-field]')).find(button =>
+        button.dataset.listingId === listingId && button.dataset.listingField === field && button.dataset.photoTrigger === trigger.dataset.photoTrigger);
+      (replacement || document.getElementById('lst-filter-category'))?.focus();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   function renderListingsPage() {
     if (!window.SMListingStore) return;
     const store = window.SMListingStore;
@@ -233,11 +457,13 @@
       carousell: '<span class="px-1.5 py-0.5 rounded text-[10px] bg-red-500/15 text-red-300 border border-red-500/30">Carousell</span>'
     };
 
+    let targetAccounts;
+    try { targetAccounts = facebookTargetCatalog(window.localStorage); } catch (e) { targetAccounts = null; }
     tbody.innerHTML = list.map(item => {
       const checked = selectedListingIds.has(item.id) ? 'checked' : '';
       const mediaItems = mediaStore ? mediaStore.getByIds(item.mediaIds || []) : [];
       const pathCount = (item.photoPaths || []).length;
-      const totalPhotos = mediaItems.length + pathCount;
+      const totalPhotos = (item.mediaIds || []).length + pathCount;
       const firstThumb = mediaItems[0] && mediaStore ? mediaStore.getPreviewSrc(mediaItems[0]) : '';
       const thumbHtml = firstThumb
         ? `<img src="${esc(firstThumb)}" class="w-10 h-10 rounded object-cover border border-slate-700 shrink-0">`
@@ -250,21 +476,24 @@
           </td>
           <td class="px-3 py-2.5">
             <div class="flex items-center gap-2.5 min-w-[220px]">
-              ${thumbHtml}
+              ${listingEditButton(item, 'photos', 'Foto', thumbHtml).replace('<button ', '<button data-photo-trigger="thumbnail" ')}
               <div class="min-w-0">
-                <div class="font-semibold text-xs text-white truncate max-w-[260px]" title="${esc(item.title)}">${esc(item.title || '(Tanpa Judul)')}</div>
+                ${listingEditButton(item, 'title', 'Judul', esc(item.title || '(Tanpa Judul)'), 'block font-semibold text-xs text-white truncate max-w-[260px]')}
                 <div class="text-[10px] text-slate-400 truncate max-w-[260px]">${esc(item.desc || 'Tidak ada keterangan')}</div>
                 <div class="flex flex-wrap gap-1 mt-0.5">
-                  ${totalPhotos ? `<span class="text-[9px] text-sky-300 bg-sky-500/10 px-1.5 rounded"><i class="fa-solid fa-images mr-0.5"></i>${totalPhotos} foto</span>` : `<span class="text-[9px] text-slate-500">0 foto</span>`}
+                  ${listingEditButton(item, 'photos', `${totalPhotos} foto`, `${totalPhotos} foto`, 'text-[9px] text-sky-300 bg-sky-500/10 px-1.5')}
                   ${(item.tags || []).slice(0, 3).map(t => `<span class="text-[9px] text-slate-400 bg-slate-800 px-1.5 rounded">#${esc(t)}</span>`).join('')}
                 </div>
               </div>
             </div>
           </td>
-          <td class="px-3 py-2.5 text-xs text-slate-300">${esc(item.category)}</td>
-          <td class="px-3 py-2.5 text-xs font-bold text-emerald-400 whitespace-nowrap">${formatRp(item.price)}</td>
-          <td class="px-3 py-2.5 text-xs text-slate-300 max-w-[160px] truncate" title="${esc(item.location)}">${esc(item.location || '-')}</td>
-          <td class="px-3 py-2.5">${platBadge[item.platformTarget] || platBadge.all}</td>
+          <td class="px-3 py-2.5 text-xs text-slate-300">${listingEditButton(item, 'category', 'Kategori', esc(item.category))}</td>
+          <td class="px-3 py-2.5 text-xs font-bold text-emerald-400 whitespace-nowrap">${listingEditButton(item, 'price', 'Harga', formatRp(String(item.price ?? '')))}</td>
+          <td class="px-3 py-2.5 text-xs text-slate-300">${listingEditButton(item, 'location', 'Lokasi', esc(item.location || 'Atur lokasi'), 'max-w-[160px] truncate')}</td>
+          <td class="px-3 py-2.5">
+            ${platBadge[item.platformTarget] || platBadge.all}
+            <button type="button" aria-haspopup="dialog" data-facebook-targets="${esc(item.id)}" class="mt-1 block rounded border border-slate-600 bg-slate-800 px-2 py-1 text-left text-xs text-sky-200 hover:bg-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300">Target FB: <span>${esc(targetAccounts ? facebookTargetLabel(item.facebookTargetAccountIds, targetAccounts) : 'Data akun tidak tersedia')}</span></button>
+          </td>
           <td class="px-3 py-2.5">${statusBadge[item.status] || statusBadge.ready}</td>
           <td class="px-3 py-2.5">
             <div class="flex items-center justify-end gap-1">
@@ -277,6 +506,12 @@
           </td>
         </tr>`;
     }).join('');
+    tbody.querySelectorAll('[data-listing-field]').forEach(button => {
+      button.addEventListener('click', () => openInlineListingEditor(button));
+    });
+    tbody.querySelectorAll('[data-facebook-targets]').forEach(button => {
+      button.addEventListener('click', () => openFacebookTargets(button));
+    });
   }
 
   function toggleListingSelect(id, checked) {
@@ -305,12 +540,145 @@
     }
   }
 
+  function refreshAgentSelection(existing, selected = existing?.agentProfileId || '') {
+    const select = document.getElementById('lm-agent-profile');
+    const help = document.getElementById('lm-agent-help');
+    const current = existing?.agentProfileId || '';
+    select.required = !existing || Boolean(current);
+    select.replaceChildren();
+    if (!current) select.add(new Option(existing ? 'Belum ditetapkan' : 'Pilih profil agen aktif', ''));
+    try {
+      const profiles = window.SMAgentProfiles.list();
+      profiles.filter(profile => profile.active).forEach(profile => select.add(new Option(profile.name, profile.id)));
+      const previous = profiles.find(profile => profile.id === current);
+      if (current && !previous?.active) select.add(new Option(previous ? `${previous.name} (nonaktif)` : 'Profil tersimpan tidak ditemukan', current));
+      help.textContent = profiles.some(profile => profile.active) ? 'Profil agen tidak mengubah akun posting.' : 'Belum ada profil aktif. Buat profil melalui Kelola profil agen.';
+    } catch (error) {
+      if (current) select.add(new Option('Profil tersimpan tidak dapat dibaca', current));
+      help.textContent = 'Profil agen tidak dapat dibaca: ' + error.message;
+    }
+    if ([...select.options].some(option => option.value === selected)) select.value = selected;
+    else if ([...select.options].some(option => option.value === current)) select.value = current;
+    else select.selectedIndex = -1;
+  }
+
+  function openAgentProfiles() {
+    const dialog = document.getElementById('agent-profile-dialog');
+    const form = document.getElementById('agent-profile-form');
+    const picker = document.getElementById('agent-profile-picker');
+    const name = document.getElementById('agent-profile-name');
+    const phone = document.getElementById('agent-profile-whatsapp');
+    const deactivate = document.getElementById('agent-profile-deactivate');
+    const message = document.getElementById('agent-profile-message');
+    const store = window.SMAgentProfiles;
+    const report = action => {
+      try { action(); } catch (error) { message.textContent = error.message; }
+    };
+    function fill() {
+      const profile = picker.value ? store.getById(picker.value) : null;
+      name.value = profile?.name || '';
+      phone.value = profile?.whatsapp || '';
+      deactivate.disabled = !profile?.active;
+    }
+    function refresh(id = '') {
+      const profiles = store.list();
+      picker.replaceChildren(new Option('Profil baru', ''));
+      profiles.forEach(profile => picker.add(new Option(profile.name + (profile.active ? '' : ' (nonaktif)'), profile.id)));
+      picker.value = id;
+      fill();
+    }
+    picker.onchange = () => report(() => { message.textContent = ''; fill(); });
+    form.onsubmit = event => {
+      event.preventDefault();
+      report(() => {
+        const input = { name: name.value, whatsapp: phone.value };
+        const saved = picker.value ? store.update(picker.value, input) : store.create(input);
+        refresh(saved.id);
+        message.textContent = 'Profil tersimpan.';
+      });
+    };
+    deactivate.onclick = () => report(() => {
+      const saved = store.deactivate(picker.value);
+      refresh(saved.id);
+      message.textContent = 'Profil nonaktif. Listing yang sudah terkait tetap menyimpan atribusi.';
+    });
+    dialog.onclose = () => {
+      const select = document.getElementById('lm-agent-profile');
+      refreshAgentSelection(editingListingId ? window.SMListingStore.getById(editingListingId) : null, select.value);
+      select.dispatchEvent(new Event('change'));
+    };
+    form.reset();
+    picker.replaceChildren();
+    deactivate.disabled = true;
+    message.textContent = '';
+    report(() => refresh());
+    dialog.showModal();
+  }
+
+  function bindListingTemplateEditor() {
+    const field = name => document.getElementById(`lm-${name}`);
+    const preview = field('template-preview');
+    const template = window.SMListingTemplate;
+    if (!preview || !template) return;
+    const render = () => {
+      if (!preview.open) return;
+      const agentProfileId = field('agent-profile').value;
+      let profile;
+      try {
+        if (agentProfileId) profile = window.SMAgentProfiles.getById(agentProfileId);
+      } catch {
+        // Unreadable profiles resolve as missing rather than supplying stale attribution.
+      }
+      const result = template.resolve({
+        agentProfileId,
+        title: field('title').value,
+        desc: field('desc').value,
+        price: field('price').value,
+        category: field('category').value,
+        location: field('location').value
+      }, profile);
+      field('preview-title').textContent = result.title || '—';
+      field('preview-desc').textContent = result.desc || '—';
+      const warning = result.missing.length
+        ? 'Variabel belum terisi: ' + result.missing.map(key => `{${key}}`).join(', ')
+        : '';
+      if (field('preview-warning').textContent !== warning) field('preview-warning').textContent = warning;
+    };
+    preview.open = false;
+    preview.ontoggle = render;
+    field('preview-warning').textContent = '';
+    field('preview-title').textContent = '';
+    field('preview-desc').textContent = '';
+    for (const name of ['title', 'desc']) {
+      const control = field(name);
+      field(`${name}-vars`).replaceChildren(...template.keys.map(key => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = `{${key}}`;
+        button.className = 'rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:bg-slate-700';
+        button.onclick = () => {
+          template.insert(control, key);
+          render();
+        };
+        return button;
+      }));
+    }
+    for (const name of ['title', 'desc', 'location']) field(name).oninput = render;
+    field('price').onchange = render;
+    preview.templateEvents?.abort();
+    preview.templateEvents = new AbortController();
+    field('price').addEventListener('input', render, { signal: preview.templateEvents.signal });
+    for (const name of ['category', 'agent-profile']) field(name).onchange = render;
+  }
+
   function openListingModal(id) {
     const modal = document.getElementById('listing-modal');
     if (!modal) return;
     editingListingId = id || null;
+    editorPhotos = [];
     const item = (id && window.SMListingStore) ? window.SMListingStore.getById(id) : null;
 
+    refreshAgentSelection(item);
     document.getElementById('lm-title-header').textContent = item ? 'Edit Data Listing' : 'Tambah Data Listing Baru';
     document.getElementById('lm-title').value = item ? item.title : '';
     document.getElementById('lm-price').value = item ? item.price : '';
@@ -325,6 +693,7 @@
     document.getElementById('lm-photo-paths').value = item && item.photoPaths ? item.photoPaths.join('\n') : '';
     editorMediaIds = item && item.mediaIds ? item.mediaIds.slice() : [];
 
+    bindListingTemplateEditor();
     renderEditorMediaPreview();
     modal.classList.remove('hidden');
   }
@@ -334,13 +703,14 @@
     if (modal) modal.classList.add('hidden');
     editingListingId = null;
     editorMediaIds = [];
+    editorPhotos = [];
   }
 
   function renderEditorMediaPreview() {
     const box = document.getElementById('lm-media-preview');
     if (!box) return;
     const mediaStore = window.SMMediaStore;
-    const items = mediaStore ? mediaStore.getByIds(editorMediaIds) : [];
+    const items = mediaStore ? [...mediaStore.getByIds(editorMediaIds), ...editorPhotos] : [];
     if (!items.length) {
       box.innerHTML = '<span class="text-[11px] text-slate-500">Belum ada foto dari Media Library yang dilampirkan.</span>';
       return;
@@ -358,6 +728,7 @@
 
   function removeEditorMedia(mediaId) {
     editorMediaIds = editorMediaIds.filter(id => id !== mediaId);
+    editorPhotos.splice(0, editorPhotos.length, ...editorPhotos.filter(photo => photo.id !== mediaId));
     renderEditorMediaPreview();
   }
 
@@ -378,15 +749,41 @@
       photoPaths: document.getElementById('lm-photo-paths').value,
       mediaIds: editorMediaIds.slice()
     };
+    const profileId = document.getElementById('lm-agent-profile').value;
+    const existing = editingListingId ? window.SMListingStore.getById(editingListingId) : null;
+    try {
+      window.SMAgentProfiles.validateSelection(profileId, existing);
+    } catch (error) {
+      document.getElementById('lm-agent-help').textContent = error.message;
+      document.getElementById('lm-agent-profile').focus();
+      return;
+    }
+    if (profileId) payload.agentProfileId = profileId;
     const check = window.SMListingStore.validate(payload);
     if (!check.ok) {
       alert(check.errors.join('\n'));
       return;
     }
+    const store = window.SMMediaStore;
+    const addedIds = [];
+    for (const { id, ...photo } of editorPhotos) {
+      const added = store.addItem(photo);
+      if (!added) {
+        const error = store.getPersistenceError();
+        if (addedIds.length) store.bulkRemove(addedIds);
+        alert('Gagal menyimpan media: ' + error);
+        return;
+      }
+      addedIds.push(added.id);
+    }
+    payload.mediaIds.push(...addedIds);
     const saved = editingListingId
       ? window.SMListingStore.update(editingListingId, payload)
       : window.SMListingStore.create(payload);
     if (!saved) {
+      if (addedIds.length && store.bulkRemove(addedIds) !== addedIds.length) {
+        alert('Gagal membersihkan foto setelah listing gagal disimpan.');
+      }
       alert('Gagal menyimpan listing: ' + (window.SMListingStore.getPersistenceError ? window.SMListingStore.getPersistenceError() : 'Penyimpanan tidak tersedia.'));
       return;
     }
@@ -436,13 +833,27 @@
       const wb = lib.read(new Uint8Array(buf), { type: 'array' });
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows = lib.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true });
-      const parsed = typeof crParseSheet === 'function' ? crParseSheet(rows) : parseExcelSheet(rows);
+      const store = window.SMListingStore;
+      const parsed = store.parseExcelRows(rows);
       const p = typeof getFilePath === 'function' ? getFilePath(file) : '';
-      const baseDir = p ? p.replace(/[\\/][^\\/]*$/, '') : '';
-      const created = window.SMListingStore.importFromRows(parsed, { baseDir, platformTarget: 'all' });
-      event.target.value = '';
-      if (!created.length) {
+      const baseDir = p.match(/^.*[\\/]/)?.[0] || '';
+      const accounts = typeof accountList !== 'undefined' ? accountList : [];
+      const options = { baseDir, accounts, platformTarget: 'all' };
+      const previewStore = store.createStore({ storage: { getItem: () => null, setItem: () => {} } });
+      const preview = previewStore.importFromRows(parsed, options);
+      if (!preview.length) {
         alert('Tidak ada baris valid yang ditemukan di file Excel.');
+        return;
+      }
+      const details = preview.map(item => [
+        item.title || '(tanpa judul)',
+        item.akun ? `Akun: ${item.akun}${item.accountId ? '' : ' (tidak ditemukan atau ambigu)'}` : 'Akun: belum dipilih',
+        ...item.photoPaths
+      ].join('\n')).join('\n\n');
+      if (!confirm(`Simpan ${preview.length} listing ke penyimpanan lokal?\n\n${details}`)) return;
+      const created = store.importFromRows(parsed, options);
+      if (!created.length) {
+        alert('Gagal menyimpan listing: ' + store.getPersistenceError());
         return;
       }
       renderListingsPage();
@@ -450,14 +861,16 @@
       alert(`Berhasil mengimpor ${created.length} listing ke Data Listing.`);
     } catch (err) {
       alert('Gagal impor Excel: ' + (err && err.message ? err.message : err));
+    } finally {
+      event.target.value = '';
     }
   }
 
-  async function exportListingsToExcel() {
+  async function exportListingsToExcel(template = false) {
     if (!window.SMListingStore) return;
     const ids = selectedListingIds.size ? Array.from(selectedListingIds) : null;
-    const aoa = window.SMListingStore.exportToAoa(ids, window.SMMediaStore);
-    if (aoa.length <= 1) {
+    const aoa = template ? window.SMListingStore.listingTemplate() : window.SMListingStore.exportToAoa(ids, window.SMMediaStore);
+    if (!template && aoa.length <= 1) {
       alert('Belum ada data listing untuk diekspor.');
       return;
     }
@@ -469,7 +882,7 @@
       const blob = new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `sm-listings-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      a.download = template ? 'template-listing.xlsx' : `sm-listings-${new Date().toISOString().slice(0, 10)}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -489,7 +902,28 @@
       alert('Pilih minimal 1 listing terlebih dahulu.');
       return;
     }
-    const rows = list.map(item => window.SMListingStore.toAutomationRow(item, window.SMMediaStore));
+    if (list.some(item => item.akun)) {
+      alert('Listing dengan kolom akun tidak dapat dikirim ke Marketplace karena alur ini tidak mendukung penetapan akun per listing.');
+      return;
+    }
+    const rows = [];
+    for (const item of list) {
+      let profile;
+      try {
+        if (item.agentProfileId) profile = window.SMAgentProfiles.getById(item.agentProfileId);
+      } catch {
+        // Match editor preview: unavailable profiles cannot supply template values.
+      }
+      const rendered = window.SMListingTemplate.resolve(item, profile);
+      if (rendered.missing.length) {
+        alert('Variabel belum terisi: ' + rendered.missing.map(key => `{${key}}`).join(', '));
+        return;
+      }
+      rows.push({
+        ...window.SMListingStore.toAutomationRow({ ...item, title: rendered.title, desc: rendered.desc }, window.SMMediaStore),
+        facebookTargetAccountIds: item.facebookTargetAccountIds
+      });
+    }
     if (typeof window.smLoadRowsToMarketplace === 'function') {
       window.smLoadRowsToMarketplace(rows);
     }
@@ -553,7 +987,7 @@
     sendListingToMarketplace(id);
   }
 
-  function saveMarketplaceFormToListing() {
+  async function saveMarketplaceFormToListing() {
     if (!window.SMListingStore) return;
     const title = (document.getElementById('post-title') || {}).value || '';
     const price = (document.getElementById('post-price') || {}).value || '';
@@ -568,21 +1002,39 @@
     }
 
     const photoInput = document.getElementById('post-photos');
-    const paths = [];
+    if (photoInput && photoInput.files && photoInput.files.length && !window.SMMediaStore) {
+      alert('Media storage unavailable.');
+      return;
+    }
+    const photoPaths = [];
+    const mediaIds = [];
+    const mediaBefore = window.SMMediaStore ? window.SMMediaStore.snapshot() : null;
     if (photoInput && photoInput.files) {
-      Array.from(photoInput.files).forEach(f => {
-        const p = typeof getFilePath === 'function' ? getFilePath(f) : '';
-        if (p) paths.push(p);
-      });
+      if (!window.SMMediaStore) { alert('Media storage unavailable.'); return; }
+      for (const file of Array.from(photoInput.files)) {
+        const diskPath = typeof getFilePath === 'function' ? getFilePath(file) : '';
+        const thumb = await makeThumbFromFile(file);
+        let dataUrl = '';
+        if (!diskPath && typeof compressImageToDataUrl === 'function') {
+          const compressed = await compressImageToDataUrl(file);
+          if (compressed && compressed.data) dataUrl = compressed.data;
+        }
+        if (!diskPath && !dataUrl) { alert(`Gagal membaca foto: ${file.name}`); return; }
+        const media = window.SMMediaStore.addItem({ name: file.name, path: diskPath, mime: file.type || 'image/jpeg', size: file.size || 0, folder: 'Listing', thumb, dataUrl });
+        if (!media) { alert('Gagal menyimpan foto listing: ' + window.SMMediaStore.getPersistenceError()); return; }
+        mediaIds.push(media.id);
+        if (diskPath) photoPaths.push(diskPath);
+      }
     }
 
     const created = window.SMListingStore.create({
-      title, price, category, location, desc,
-      photoPaths: paths,
+      title, price, category, location, desc, mediaIds,
+      photoPaths,
       platformTarget: 'facebook',
       status: 'ready'
     });
     if (!created) {
+      if (mediaBefore && window.SMMediaStore) window.SMMediaStore.restoreSnapshot(mediaBefore);
       alert('Gagal menyimpan listing: ' + (window.SMListingStore.getPersistenceError ? window.SMListingStore.getPersistenceError() : 'Penyimpanan tidak tersedia.'));
       return;
     }
@@ -621,7 +1073,7 @@
     const files = event && event.target && event.target.files ? Array.from(event.target.files) : [];
     if (!files.length || !window.SMMediaStore) return;
     const o = opts || {};
-    const imgFiles = files.filter(f => /\.(jpe?g|png|webp|gif|bmp)$/i.test(f.name) || (f.type && f.type.startsWith('image/')));
+    const imgFiles = files.filter(f => /\.(jpe?g|png|webp)$/i.test(f.name) || ['image/jpeg', 'image/png', 'image/webp'].includes(String(f.type || '').toLowerCase()));
     if (!imgFiles.length) {
       alert('Tidak ada file gambar yang valid ditemukan.');
       return;
@@ -639,6 +1091,7 @@
         const res = await compressImageToDataUrl(f);
         if (res && res.data) dataUrl = res.data;
       }
+      if (!diskPath && !dataUrl) { alert(`Gagal membaca media: ${f.name}`); continue; }
       const added = window.SMMediaStore.addItem({
         name: f.name,
         path: diskPath,
@@ -661,6 +1114,8 @@
   async function handleEditorDirectPhotoUpload(event) {
     const files = event && event.target && event.target.files ? Array.from(event.target.files) : [];
     if (!files.length || !window.SMMediaStore) return;
+    const pending = editorPhotos;
+    const staged = [];
     for (const f of files) {
       const diskPath = typeof getFilePath === 'function' ? getFilePath(f) : '';
       const thumb = await makeThumbFromFile(f);
@@ -669,24 +1124,14 @@
         const res = await compressImageToDataUrl(f);
         if (res && res.data) dataUrl = res.data;
       }
-      const added = window.SMMediaStore.addItem({
-        name: f.name,
-        path: diskPath,
-        mime: f.type || 'image/jpeg',
-        size: f.size || 0,
-        folder: 'Listing',
-        thumb,
-        dataUrl
-      });
-      if (!added) {
-        alert('Gagal menyimpan media: ' + window.SMMediaStore.getPersistenceError());
-        return;
-      }
-      if (!editorMediaIds.includes(added.id)) editorMediaIds.push(added.id);
+      if (!diskPath && !dataUrl) { alert(`Gagal membaca foto: ${f.name}`); return; }
+      staged.push({ name: f.name, path: diskPath, mime: f.type || 'image/jpeg',
+        size: f.size || 0, folder: 'Listing', thumb, dataUrl });
     }
+    if (pending !== editorPhotos) return;
+    for (const photo of staged) pending.push({ ...photo, id: `pending_${crypto.randomUUID()}` });
     event.target.value = '';
     renderEditorMediaPreview();
-    updateNavBadges();
   }
 
   function renderMediaPage() {
@@ -1148,6 +1593,7 @@
     toggleListingSelect,
     toggleSelectAllListings,
     openListingModal,
+    openAgentProfiles,
     closeListingModal,
     removeEditorMedia,
     saveListingFromModal,

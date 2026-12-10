@@ -1,5 +1,5 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) {
+  if (typeof module === 'object' && module.exports && typeof window === 'undefined') {
     module.exports = factory();
   } else {
     root.SMListingStore = factory();
@@ -39,6 +39,32 @@
     return [];
   }
 
+  const EXCEL_COLUMNS = {
+    akun: ['akun', 'account', 'accountid'],
+    category: ['kategori', 'kategoritarget', 'category', 'cat'],
+    title: ['judul', 'title', 'namaproduk', 'apayangandajual', 'produk', 'nama', 'namabarang', 'listingtitle'],
+    price: ['harga', 'price', 'hargarp'],
+    location: ['lokasi', 'location', 'kota', 'lokasitarget', 'lokasimeetup', 'meetup'],
+    desc: ['keterangan', 'deskripsi', 'description', 'desc', 'detail'],
+    photos: ['foto', 'photo', 'photos', 'gambar', 'image', 'images', 'fotoproduk'],
+    cond: ['kondisi', 'condition', 'cond']
+  };
+  const EXCEL_HEADER = Object.values(EXCEL_COLUMNS).slice(0, 7).map(names => names[0]);
+
+  function parseExcelRows(rows) {
+    const text = value => String(value ?? '').trim();
+    const nonempty = rows.filter(row => Array.isArray(row) && row.some(value => text(value) !== ''));
+    if (!nonempty.length) return [];
+    const headers = nonempty[0].map(value => text(value).toLowerCase().replace(/[^a-z0-9]/g, ''));
+    const columns = Object.fromEntries(Object.entries(EXCEL_COLUMNS).map(([key, aliases]) => [key, headers.findIndex(header => aliases.includes(header))]));
+    const hasHeader = columns.title >= 0 || columns.price >= 0;
+    if (!hasHeader) Object.keys(EXCEL_COLUMNS).slice(1).forEach((key, index) => { columns[key] = index; });
+    if (!hasHeader) columns.akun = -1;
+    return (hasHeader ? nonempty.slice(1) : nonempty).map(row => Object.fromEntries(
+      Object.entries(columns).map(([key, index]) => [key, text(row[index])])
+    )).filter(row => row.title || normalizePrice(row.price));
+  }
+
   function normalizeListing(raw, existing) {
     const now = new Date().toISOString();
     const base = existing || {};
@@ -48,7 +74,9 @@
       : (base.platformTarget || 'all');
 
     const title = raw.title !== undefined ? String(raw.title).trim() : (base.title || '');
-    const price = raw.price !== undefined ? normalizePrice(raw.price) : (base.price || '');
+    const price = raw.price === undefined ? (base.price ?? '')
+      : raw === existing && Number.isSafeInteger(raw.price) && raw.price >= 0 ? raw.price
+      : normalizePrice(raw.price);
     const category = raw.category !== undefined ? String(raw.category).trim() : (base.category || 'Persewaan');
     const location = raw.location !== undefined ? String(raw.location).trim() : (base.location || '');
     const desc = raw.desc !== undefined ? String(raw.desc) : (base.desc || '');
@@ -67,9 +95,19 @@
       ? Array.from(new Set((Array.isArray(raw.tags) ? normalizeArray(raw.tags) : String(raw.tags).split(/[,;\n]+/).map(t => t.trim()).filter(Boolean)).map(t => t.toLowerCase())))
       : (base.tags ? base.tags.slice() : []);
 
+    const targets = Array.isArray(raw.facebookTargetAccountIds)
+      ? raw.facebookTargetAccountIds : base.facebookTargetAccountIds;
+
     return {
       id: base.id || raw.id || genId(),
+      ...(Array.isArray(targets) ? {
+        facebookTargetAccountIds: [...new Set(targets.filter(id => typeof id === 'string' && id.trim()))]
+      } : {}),
       title,
+      akun: raw.akun !== undefined ? String(raw.akun).trim() : (base.akun || ''),
+      accountId: raw.accountId !== undefined ? String(raw.accountId) : (base.accountId || ''),
+      ...((typeof (raw.agentProfileId ?? base.agentProfileId) === 'string' && (raw.agentProfileId ?? base.agentProfileId))
+        ? { agentProfileId: raw.agentProfileId ?? base.agentProfileId } : {}),
       price,
       category: category || 'Persewaan',
       location,
@@ -182,6 +220,7 @@
       if (idx === -1) return null;
       const previous = items[idx];
       const updated = normalizeListing(patch || {}, previous);
+      if (typeof patch?.price === 'number' && Number.isSafeInteger(patch.price) && patch.price >= 0) updated.price = patch.price;
       items[idx] = updated;
       if (!save()) { items[idx] = previous; return null; }
       return updated;
@@ -265,14 +304,21 @@
         if (!r || (!String(r.title || '').trim() && !normalizePrice(r.price))) return;
         let photoSpecs = [];
         if (r.photos) {
-          photoSpecs = String(r.photos).split(/[;\n]+/).map(s => s.trim()).filter(Boolean).map(ref => {
+          photoSpecs = String(r.photos).split(/[;\r\n]+/).map(s => s.trim()).filter(Boolean).map(ref => {
             if (!baseDir) return ref;
             const isAbs = /^[a-zA-Z]:[\\/]/.test(ref) || ref.startsWith('\\\\') || ref.startsWith('/');
             if (isAbs) return ref;
-            return baseDir.replace(/[\\/]+$/, '') + '\\' + ref;
+            const separator = baseDir.includes('\\') || /^[a-z]:/i.test(baseDir) ? '\\' : '/';
+            return baseDir.replace(/[\\/]+$/, '') + separator + ref;
           });
         }
+        const akun = String(r.akun ?? '').trim();
+        const matches = akun && Array.isArray(io.accounts)
+          ? io.accounts.filter(account => account.id != null && (String(account.id) === akun || account.name === akun))
+          : [];
         const item = normalizeListing({
+          akun,
+          accountId: matches.length === 1 ? matches[0].id : '',
           title: r.title || '',
           price: r.price || '',
           category: r.category || 'Persewaan',
@@ -293,17 +339,22 @@
       return created;
     }
 
+    function listingTemplate() {
+      return [EXCEL_HEADER.slice()];
+    }
+
     function exportToAoa(ids, mediaStore) {
       ensureLoaded();
       const set = Array.isArray(ids) && ids.length ? new Set(ids) : null;
       const list = set ? items.filter(x => set.has(x.id)) : items;
-      const header = ['Kategori', 'Judul', 'Harga', 'Lokasi', 'Keterangan', 'Foto', 'Kondisi'];
+      const header = [...EXCEL_HEADER, 'kondisi'];
       const rows = list.map(item => {
         const paths = resolvePhotoPaths(item, mediaStore);
         return [
+          item.akun || '',
           item.category || '',
           item.title || '',
-          item.price ? Number(item.price) : '',
+          item.price === '' || item.price == null ? '' : Number(item.price),
           item.location || '',
           item.desc || '',
           paths.join('; '),
@@ -349,7 +400,7 @@
         listingId: listing.id,
         category: listing.category || 'Persewaan',
         title: listing.title || '',
-        price: listing.price || '',
+        price: String(listing.price ?? ''),
         location: listing.location || '',
         desc: listing.desc || '',
         cond: listing.condition || 'Baru',
@@ -421,6 +472,8 @@
       getCategories,
       getPersistenceError,
       updateMediaReferences,
+      listingTemplate,
+      parseExcelRows,
       importFromRows,
       exportToAoa,
       resolvePhotoPaths,

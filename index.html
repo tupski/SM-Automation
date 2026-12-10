@@ -502,6 +502,7 @@ function out_(o) {
           <i class="fa-solid fa-file-import text-amber-400"></i> Impor Excel
           <input type="file" accept=".xlsx,.xls" onchange="SMWorkspace.importExcelToListings(event)" class="hidden">
         </label>
+        <button type="button" onclick="SMWorkspace.exportListingsToExcel(true)" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg font-semibold border border-slate-700 transition" title="Pisahkan alamat foto dengan titik koma atau baris baru">Unduh Template</button>
         <button type="button" onclick="SMWorkspace.exportListingsToExcel()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs px-3 py-1.5 rounded-lg font-semibold border border-slate-700 transition flex items-center gap-1.5">
           <i class="fa-solid fa-file-export text-emerald-400"></i> Ekspor Excel
         </button>
@@ -796,6 +797,13 @@ function out_(o) {
           <div>
             <label class="block text-slate-300 mb-1">Judul Listing *</label>
             <input id="lm-title" type="text" required aria-label="Judul Listing" placeholder="Sewa Apartemen Treepark BSD..." class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700 focus:outline-none focus:border-blue-500">
+            <div id="lm-title-vars" role="group" aria-label="Variabel judul" class="mt-1 flex flex-wrap gap-1"></div>
+            <div class="mt-2 grid gap-1">
+              <label for="lm-agent-profile" class="text-xs text-slate-300">Profil agen</label>
+              <select id="lm-agent-profile" aria-describedby="lm-agent-help" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white"></select>
+              <p id="lm-agent-help" class="text-xs text-slate-300"></p>
+              <button type="button" class="justify-self-start rounded bg-slate-700 px-3 py-2 text-xs text-white" onclick="SMWorkspace.openAgentProfiles()">Kelola profil agen</button>
+            </div>
           </div>
           <div>
             <label class="block text-slate-300 mb-1">Harga (Rp) *</label>
@@ -848,6 +856,16 @@ function out_(o) {
         <div>
           <label class="block text-slate-300 mb-1">Keterangan / Deskripsi</label>
           <textarea id="lm-desc" rows="3" placeholder="Tulis fasilitas, spesifikasi, kontak..." class="w-full bg-slate-950 text-white px-3 py-2 rounded-lg border border-slate-700"></textarea>
+          <div id="lm-desc-vars" role="group" aria-label="Variabel deskripsi" class="mt-1 flex flex-wrap gap-1"></div>
+          <details id="lm-template-preview" class="mt-3 rounded-lg border border-slate-700 bg-slate-950 p-3 text-slate-300">
+            <summary class="cursor-pointer font-semibold">Pratinjau judul dan deskripsi</summary>
+            <p class="mt-2 text-slate-400">Pratinjau tidak mengubah template tersimpan.</p>
+            <p id="lm-preview-warning" role="status" class="mt-2 break-words text-amber-300"></p>
+            <p class="mt-2 font-semibold">Judul</p>
+            <p id="lm-preview-title" class="whitespace-pre-wrap break-words text-white"></p>
+            <p class="mt-2 font-semibold">Deskripsi</p>
+            <p id="lm-preview-desc" class="whitespace-pre-wrap break-words text-white"></p>
+          </details>
         </div>
         <div class="bg-slate-950/70 border border-slate-800 rounded-lg p-3 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -918,7 +936,26 @@ function out_(o) {
     </div>
   </div>
 
+  <dialog id="agent-profile-dialog" aria-labelledby="agent-profile-heading" class="m-auto w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 text-white backdrop:bg-black/70">
+    <h2 id="agent-profile-heading" class="mb-3 font-bold">Profil Agen</h2>
+    <form id="agent-profile-form" class="grid gap-2">
+      <label for="agent-profile-picker">Profil</label>
+      <select id="agent-profile-picker" class="rounded bg-slate-950 p-2"></select>
+      <label for="agent-profile-name">Nama agen</label>
+      <input id="agent-profile-name" class="rounded bg-slate-950 p-2" required maxlength="120">
+      <label for="agent-profile-whatsapp">Nomor WhatsApp</label>
+      <input id="agent-profile-whatsapp" class="rounded bg-slate-950 p-2" type="tel" required maxlength="32">
+      <p id="agent-profile-message" role="status"></p>
+      <div class="flex flex-wrap gap-2">
+        <button class="rounded bg-blue-600 px-3 py-2" type="submit">Simpan profil</button>
+        <button class="rounded bg-slate-700 px-3 py-2" type="button" id="agent-profile-deactivate">Nonaktifkan</button>
+        <button class="rounded bg-slate-700 px-3 py-2" type="button" onclick="this.closest('dialog').close()">Tutup</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="modules/agent-profiles.js"></script>
   <script src="modules/listing-store.js"></script>
+  <script src="modules/listing-template.js"></script>
   <script src="modules/media-store.js"></script>
   <script src="modules/ui-workspace.js"></script>
   <script src="app.js"></script>
