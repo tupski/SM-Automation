@@ -28,3 +28,9 @@ expose('smTotp', {
     return ipcRenderer.sendSync('sm-totp:remove', { accountId });
   }
 });
+
+expose('smMarketplace', {
+  setFileInputFiles(webContentsId, files) {
+    return ipcRenderer.invoke('sm-marketplace:set-file-input-files', { webContentsId, files });
+  }
+});

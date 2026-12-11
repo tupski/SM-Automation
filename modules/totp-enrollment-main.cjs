@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { matchesTrustedFileUrl } = require('./trusted-file-url.cjs');
 const { randomBytes } = require('node:crypto');
 const { generateSecret, decodeBase32, buildOtpAuthUri, renderQrDataUrl } = require('./totp.js');
 const file = path.join(__dirname, 'totp-enrollment.html');
@@ -82,7 +83,8 @@ module.exports = function register({ ipcMain, BrowserWindow, safeStorage, sessio
   function authorized(event) {
     const tx = current;
     if (!tx || !tx.window || tx.window.isDestroyed() || event.sender !== tx.window.webContents ||
-        !event.senderFrame || event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== url) return;
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        !matchesTrustedFileUrl(event.senderFrame.url, url)) return;
     if (Date.now() >= tx.expires) { finish(tx, cancelled); return; }
     return tx;
   }

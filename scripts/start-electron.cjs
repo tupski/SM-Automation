@@ -2,7 +2,7 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { startPreview, stopPreview } = require('./local-preview.cjs');
 
-function launch(executable, args, { env = process.env, stdio = 'inherit' } = {}) {
+function launch(executable, args, { env = process.env, stdio = 'inherit', previewPort } = {}) {
   const childEnv = { ...env };
   for (const key of Object.keys(childEnv)) {
     if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE'].includes(key.toUpperCase())) {
@@ -17,7 +17,7 @@ function launch(executable, args, { env = process.env, stdio = 'inherit' } = {})
   });
   let preview;
   try {
-    preview = startPreview();
+    preview = startPreview({ port: previewPort });
   } catch (error) {
     console.warn(`Browser preview unavailable: ${error.message}. Electron continues.`);
   }

@@ -11,6 +11,26 @@ const path = require('node:path');
 const Module = require('node:module');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const { matchesTrustedFileUrl } = require('../modules/trusted-file-url.cjs');
+
+const flipDriveCase = url => url.replace(/^(file:\/\/\/)([A-Za-z])(?=:\/)/, (_, prefix, drive) =>
+  prefix + (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase()));
+
+for (const document of ['index.html', 'modules/totp-enrollment.html']) {
+  test(`trusted ${document} URL folds only Windows drive casing`, () => {
+    const expected = `file:///D:/Workspace/${document}`;
+    const actual = flipDriveCase(expected);
+    assert.notEqual(actual, expected);
+    assert.equal(matchesTrustedFileUrl(actual, expected, 'win32'), true);
+    assert.equal(matchesTrustedFileUrl(expected, actual, 'win32'), true);
+    assert.equal(matchesTrustedFileUrl(actual, expected, 'linux'), false);
+    for (const url of [undefined, actual + '?x', actual + '#x', actual.replace('Workspace', 'workspace'),
+      actual.replace('d:', 'e:'), actual.replace('d:', '%64:'), actual.replace('file:///', 'file://host/'),
+      actual.replace('/Workspace/', '/Workspace/./'), actual.replace('file:', 'https:')]) {
+      assert.equal(matchesTrustedFileUrl(url, expected, 'win32'), false, String(url));
+    }
+  });
+}
 
 function loadMain({ encryptionAvailable = true } = {}) {
   const handlers = new Map();
@@ -71,10 +91,23 @@ const activePath = (userData, accountId) => path.join(userData, 'totp', `${accou
 
 const accountId = 'acc_test';
 async function open(app, mode = 'generated') {
-  const result = app.handlers.get('sm-totp:enroll')(app.event(), { accountId, mode });
+  const mainEvent = app.event();
+  mainEvent.senderFrame.url = flipDriveCase(mainEvent.senderFrame.url);
+  const enroll = app.handlers.get('sm-totp:enroll');
+  for (const untrusted of [{ ...mainEvent, sender: {} }, { ...mainEvent, senderFrame: { ...mainEvent.senderFrame } },
+    { ...mainEvent, senderFrame: null }]) {
+    assert.equal((await enroll(untrusted, { accountId, mode })).ok, false);
+    assert.equal(app.child, undefined);
+  }
+  mainEvent.senderFrame.url += '#untrusted';
+  assert.equal((await enroll(mainEvent, { accountId, mode })).ok, false);
+  assert.equal(app.child, undefined);
+  mainEvent.senderFrame.url = mainEvent.senderFrame.url.slice(0, -'#untrusted'.length);
+  const result = enroll(mainEvent, { accountId, mode });
   await new Promise(setImmediate);
   const sender = app.child.webContents;
   const event = { sender, senderFrame: sender.mainFrame };
+  event.senderFrame.url = flipDriveCase(event.senderFrame.url);
   const read = app.handlers.get('sm-totp:enrollment-read');
   const act = app.handlers.get('sm-totp:enrollment-action');
   const { token, qr } = read(event);

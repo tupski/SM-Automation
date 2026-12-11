@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>SM ROOM AUTOMATION</title>
+  <title>SMM Automation</title>
   <link rel="preconnect" href="https://cdn.tailwindcss.com">
   <link rel="stylesheet" href="style.css">
   <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
@@ -21,11 +21,11 @@
             f
           </div>
           <div class="sb-hide-collapsed min-w-0">
-            <h1 class="font-bold text-sm text-white truncate">FB LITE MULTI-GRID</h1>
+            <h1 class="font-bold text-sm text-white truncate">SMM Automation</h1>
             <p class="text-[10px] text-blue-400 truncate">Persistent Session Manager</p>
           </div>
         </div>
-        <button id="sb-collapse-btn" type="button" onclick="SMWorkspace.toggleSidebarCollapse()" title="Lipat / Buka Sidebar" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs shrink-0 transition">
+        <button id="sb-collapse-btn" type="button" aria-label="Lipat sidebar" aria-expanded="true" onclick="SMWorkspace.toggleSidebarCollapse()" title="Lipat / Buka Sidebar" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center text-xs shrink-0 transition">
           <i id="sb-collapse-icon" class="fa-solid fa-angles-left"></i>
         </button>
       </div>
@@ -58,7 +58,7 @@
       </div>
 
       <div class="bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
-        <button type="button" onclick="SMWorkspace.toggleSidebarSection('accounts')" class="sb-hide-collapsed w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-slate-200 hover:bg-slate-800 transition">
+        <button type="button" aria-expanded="true" onclick="SMWorkspace.toggleSidebarSection('accounts')" class="sb-hide-collapsed w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-slate-200 hover:bg-slate-800 transition">
           <span><i class="fa-solid fa-display mr-1.5 text-blue-400"></i>Akun &amp; Zoom Layar</span>
           <i id="sb-sec-chev-accounts" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
         </button>
@@ -88,7 +88,7 @@
       </div>
 
       <div class="sb-hide-collapsed bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
-        <button type="button" onclick="SMWorkspace.toggleSidebarSection('excel')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-amber-400 hover:bg-slate-800 transition">
+        <button type="button" aria-expanded="false" onclick="SMWorkspace.toggleSidebarSection('excel')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-amber-400 hover:bg-slate-800 transition">
           <span><i class="fa-solid fa-file-excel mr-1.5"></i>Import Excel (Opsional)</span>
           <i id="sb-sec-chev-excel" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
         </button>
@@ -124,7 +124,7 @@
       </div>
 
       <div class="sb-hide-collapsed bg-slate-800/60 rounded-lg border border-slate-700 overflow-hidden">
-        <button type="button" onclick="SMWorkspace.toggleSidebarSection('marketplace')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-blue-400 hover:bg-slate-800 transition">
+        <button type="button" aria-expanded="true" onclick="SMWorkspace.toggleSidebarSection('marketplace')" class="w-full px-3 py-2 flex items-center justify-between text-xs font-bold text-blue-400 hover:bg-slate-800 transition">
           <span><i class="fa-solid fa-shop mr-1.5"></i>Form Post Marketplace</span>
           <i id="sb-sec-chev-marketplace" class="fa-solid fa-chevron-down text-[10px] text-slate-400 transition-transform"></i>
         </button>
@@ -191,7 +191,13 @@
             <button id="stop-all-btn" onclick="stopPosting()" class="hidden w-full bg-red-600 hover:bg-red-500 text-white text-xs py-2 rounded font-bold shadow flex items-center justify-center gap-1.5 transition">
               <i class="fa-solid fa-stop"></i> Berhenti
             </button>
-            <div id="photo-report" class="bg-slate-950 border border-slate-800 rounded p-1.5 text-[10px] text-slate-300 max-h-28 overflow-y-auto empty:hidden"></div>
+            <div id="photo-report-bar" class="hidden flex items-center justify-between gap-1 pt-0.5">
+              <span class="text-[10px] text-slate-400 font-semibold">Log Proses</span>
+              <button type="button" id="copy-photo-report-btn" onclick="copyPhotoReport()" class="text-[10px] bg-slate-800 hover:bg-slate-700 text-sky-300 px-2 py-0.5 rounded border border-slate-700 font-semibold transition flex items-center gap-1">
+                <i class="fa-solid fa-copy"></i> Salin Semua Log
+              </button>
+            </div>
+            <div id="photo-report" style="user-select:text;-webkit-user-select:text;" class="bg-slate-950 border border-slate-800 rounded p-1.5 text-[10px] text-slate-300 max-h-36 overflow-y-auto empty:hidden select-text cursor-text"></div>
           </div>
         </div>
       </div>
@@ -651,7 +657,6 @@ function out_(o) {
 
     <div class="flex-1 overflow-auto p-6">
       <div class="max-w-5xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5">
-        <!-- Kecepatan & Pengetikan -->
         <section class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3" aria-labelledby="totp-heading">
           <h3 id="totp-heading" class="text-xs font-bold text-sky-300"><i class="fa-solid fa-shield-halved mr-1.5" aria-hidden="true"></i>Kode TOTP Lokal</h3>
           <p class="text-[11px] text-slate-400">Simpan secret Base32 untuk akun pilihan. Secret dienkripsi oleh OS; kode dibuat lokal dan hanya ditampilkan saat diminta.</p>
@@ -668,6 +673,7 @@ function out_(o) {
           </div>
           <p id="totp-status" role="status" aria-live="polite" class="text-xs text-slate-400"></p>
         </section>
+        <!-- Kecepatan & Pengetikan -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-4">
           <h3 class="text-xs font-bold text-blue-400 uppercase tracking-wider"><i class="fa-solid fa-gauge-high mr-1.5"></i>Kecepatan &amp; Pengetikan Bot</h3>
           <div>

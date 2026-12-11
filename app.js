@@ -22,15 +22,16 @@
     function fbAllowed(gid) { return POPOUT ? (POPOUT === 'facebook' && gid === POPOUT_GID) : !isPopped('facebook:' + gid); }
     function fbAccKey(gid) { return gid === 'g1' ? 'fb_multi_grid_accounts' : 'fb_multi_grid_accounts_' + gid; }
     function fbReadList(gid) {
-      let list = [];
-      try { list = JSON.parse(localStorage.getItem(fbAccKey(gid)) || '[]'); } catch (e) { list = []; }
-      if (!Array.isArray(list)) list = [];
-      if (!list.length) {
-        list = gid === 'g1'
-          ? [{ id: 'acc_1', name: 'Akun 1' }, { id: 'acc_2', name: 'Akun 2' }, { id: 'acc_3', name: 'Akun 3' }]
-          : [{ id: 'acc_' + gid + '_1', name: 'Akun 1' }];
-      }
-      return list;
+      try {
+        const saved = localStorage.getItem(fbAccKey(gid));
+        if (saved !== null) {
+          const list = JSON.parse(saved);
+          return Array.isArray(list) ? list : [];
+        }
+      } catch (e) { return []; }
+      return gid === 'g1'
+        ? [{ id: 'acc_1', name: 'Akun 1' }, { id: 'acc_2', name: 'Akun 2' }, { id: 'acc_3', name: 'Akun 3' }]
+        : [{ id: 'acc_' + gid + '_1', name: 'Akun 1' }];
     }
     function fbPersistList() { try { localStorage.setItem(fbAccKey(FB_ACTIVE), JSON.stringify(accountList)); } catch (e) {} }
     function fbSaveGroups() { try { localStorage.setItem('sm_fb_groups', JSON.stringify(FB_GROUPS)); } catch (e) {} }
@@ -122,7 +123,13 @@
       try { localStorage.setItem('sm_fb_active', gid); } catch (e) {}
       accountList = fbReadList(gid);
       fbPersistList();
-      if (!fbRendered[gid]) { fbRendered[gid] = fbAllowed(gid); fbRenderGroupCards(gid, accountList); }
+      if (!fbRendered[gid] && fbAllowed(gid)) {
+        const grid = fbGridEl(gid);
+        for (const account of accountList) {
+          if (!grid?.querySelector('#' + CSS.escape('card-' + account.id))) renderGridCard(account, gid);
+        }
+        fbRendered[gid] = true;
+      }
       fbPlaceGrids(); updateDesktopCardSelector(); fbRenderBar(); updateCount(); phRefresh();
     }
     function fbGroupNameInput() { const e = document.getElementById('fb-group-name'); return e ? e.value.replace(/\s+/g, ' ').trim() : ''; }
@@ -169,7 +176,7 @@
       return PLATFORMS[k] ? PLATFORMS[k].tab : k;
     }
     function popoutBusy(k) {
-      if (k.indexOf('facebook:') === 0) return k.slice(9) === FB_ACTIVE && (!!(currentRun && !currentRun.finished) || !!IB.on || GS_ACTIVE > 0);
+      if (k.indexOf('facebook:') === 0) return !!(currentRun && !currentRun.finished) || (k.slice(9) === FB_ACTIVE && (!!IB.on || GS_ACTIVE > 0));
       if (/^whatsapp/.test(k)) return !!waFuSt(k).running;
       if (k === 'carousell') return crRunning();
       return false;
@@ -479,6 +486,52 @@
       });
     }
 
+    // ===== UPLOAD FOTO VIA CDP (DOM.setFileInputFiles) =====
+    // React/Facebook memakai value tracker sendiri sehingga set input.files lewat DataTransfer
+    // sering tidak memicu handler. DOM.setFileInputFiles bekerja di level browser sehingga menembusnya.
+    // Mengembalikan { ok, count, error } atau null bila jalur IPC tidak tersedia.
+    async function uploadPhotosViaCdp(wv, photos) {
+      try {
+        if (!window.smMarketplace || typeof window.smMarketplace.setFileInputFiles !== 'function') return null;
+        if (!wv || typeof wv.getWebContentsId !== 'function') return null;
+        const nm = nodeModules();
+        if (!nm) return null;
+        const files = [];
+        for (const item of photos) {
+          if (!item || typeof item.path !== 'string' || !item.path) continue;
+          if (!nm.path.isAbsolute(item.path)) continue;
+          try { if (!nm.fs.statSync(item.path).isFile()) continue; } catch (e) { continue; }
+          files.push(item.path);
+        }
+        if (!files.length) return null;
+        const webContentsId = wv.getWebContentsId();
+        if (!Number.isInteger(webContentsId)) return null;
+        const res = await withTimeout(window.smMarketplace.setFileInputFiles(webContentsId, files.slice(0, 10)), 30000, { ok: false, error: 'TIMEOUT' });
+        return res && typeof res === 'object' ? res : { ok: false, error: 'INVALID_RESPONSE' };
+      } catch (e) {
+        return { ok: false, error: e && e.message ? e.message : String(e) };
+      }
+    }
+
+    // Tunggu pratinjau foto NYATA (elemen img blob/data atau bertambahnya jumlah gambar) sebelum lanjut.
+    // Bukan sekadar input.files terisi: React baru dianggap berhasil bila thumbnail ter-render.
+    async function waitForPhotoPreview(wv, timeoutMs) {
+      const deadline = Date.now() + (timeoutMs || 20000);
+      const probe = `(function(){ try {
+        var base = window.__imgBase || 0;
+        var srcs = Array.from(document.querySelectorAll('img')).map(function(i){ return i.currentSrc || i.src || ''; });
+        var blobImgs = srcs.filter(function(s){ return s.indexOf('blob:') === 0 || s.indexOf('data:image') === 0; }).length;
+        var styled = document.querySelectorAll('[style*="blob:"],[style*="data:image"]').length;
+        return document.images.length > base || blobImgs > 0 || styled > 0;
+      } catch (e) { return false; } })()`;
+      while (Date.now() < deadline) {
+        const ok = await safeExec(wv, probe, 5000);
+        if (ok === true) return true;
+        await sleep(700);
+      }
+      return false;
+    }
+
     const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 
@@ -635,8 +688,8 @@
 
     // ===== STATUS LOGIN / KESIAPAN LAYAR =====
     // Hasil: 'ready' | 'login' (butuh login) | 'loading' / 'blank' (halaman belum siap) | 'missing'
-    async function checkAccountReady(accId) {
-      const wv = document.getElementById(`wv-${accId}`);
+    async function checkAccountReady(accId, view = document.getElementById(`wv-${accId}`)) {
+      const wv = view;
       if (!wv) return 'missing';
       const r = await safeExec(wv, `(function() {
         try {
@@ -668,7 +721,7 @@
       let lastReload = Date.now();
       let lastLog = 0;
       while (!(opts.shouldStop && opts.shouldStop())) {
-        const st = await checkAccountReady(acc.id);
+        const st = await checkAccountReady(acc.id, opts.view);
         if (st === 'ready') return true;
         if (st === 'missing') return false;
         const label = st === 'login' ? 'menunggu login' : 'memuat halaman';
@@ -677,7 +730,7 @@
           lastLog = Date.now();
           opts.log(`⏳ Pending: ${label}, dicoba lagi otomatis`);
         }
-        if (st !== 'login' && Date.now() - lastReload > 45000) {
+        if (!opts.view && st !== 'login' && Date.now() - lastReload > 45000) {
           lastReload = Date.now();
           try { document.getElementById(`wv-${acc.id}`).loadURL(MARKETPLACE_HOME); } catch (e) {}
           if (opts.log) opts.log('🔄 Halaman belum siap, dimuat ulang');
@@ -889,7 +942,7 @@
             const ext = (base.match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
             const file = new File([new Uint8Array(buf)], base, { type: MIME_BY_EXT[ext] || 'image/jpeg' });
             const item = await compressImageToDataUrl(file);
-            if (item) { item.sourceName = base; items.push(item); }
+            if (item) { item.sourceName = base; item.path = p; items.push(item); }
             else res.missing.push(base + ' (gagal dibuka)');
           } catch (e) {
             res.missing.push(base + ' (gagal dibaca)');
@@ -1090,7 +1143,7 @@
       updateCount();
     }
 
-    function renderGridCard(acc, gid) {
+    function renderGridCard(acc, gid, { queueTarget = false } = {}) {
       gid = gid || FB_ACTIVE;
       if (!fbAllowed(gid)) return;
       const container = fbGridEl(gid);
@@ -1135,6 +1188,10 @@
       container.appendChild(card);
       const _wv = card.querySelector('webview');
       if (_wv) {
+        _wv.__queueTarget = queueTarget;
+        _wv.addEventListener('did-start-navigation', event => {
+          if (event.isMainFrame && !event.isInPlace) _wv.__domReady = false;
+        });
         _wv.addEventListener('dom-ready', () => {
           _wv.__domReady = true;
           applyZoomTo(_wv);
@@ -1166,7 +1223,7 @@
 
     async function checkUnsupportedBrowser(wv, accId) {
       try {
-        if (!wv || !wv.isConnected || wv.__uaFixing || wv.__uaCooldown) return;
+        if (!wv || !wv.isConnected || wv.__queueTarget || wv.__uaFixing || wv.__uaCooldown) return;
         const card = document.getElementById(`card-${accId}`);
         if (card && card.classList.contains('led-running')) return; // jangan ganggu proses publish
         const url = (typeof wv.getURL === 'function') ? wv.getURL() : '';
@@ -1778,7 +1835,7 @@
       const out = [];
       for (const f of files) {
         const item = await compressImageToDataUrl(f);
-        if (item) out.push(item);
+        if (item) { item.path = getFilePath(f); out.push(item); }
       }
       return out;
     }
@@ -1827,20 +1884,32 @@
       if (kind === 'addphoto') selector += ', label';
       if (['preview', 'categoryPage', 'morePlaces'].includes(kind)) selector = 'h1, h2, [role="heading"], header';
       if (kind === 'locationSearch') selector = 'input[type="text"], input[type="search"], input:not([type])';
-      const matches = Array.from(root.querySelectorAll(selector)).filter(el => {
-        if (el.matches(':disabled') || el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
-        if (kind === 'locationSearch' && el.readOnly) return false;
-        if (kind === 'addphoto' && el.tagName === 'LABEL' && el.control?.type !== 'file') return false;
-        const rect = el.getBoundingClientRect();
-        const style = getComputedStyle(el);
-        if (rect.width <= 0 || rect.height <= 0 || style.visibility !== 'visible') return false;
-        const linked = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
-          .map(id => document.getElementById(id)?.textContent || '').join(' ');
-        const text = kind === 'locationSearch' ? el.placeholder :
-          (el.tagName === 'INPUT' ? el.value : (el.innerText ?? el.textContent));
-        return [linked, el.getAttribute('aria-label'), text].some(value => allowed.includes(normalize(value)));
-      });
-      const unique = matches.filter(el => !matches.some(other => other !== el && other.contains(el)));
+      const findMatches = sel => {
+        const list = Array.from(root.querySelectorAll(sel)).filter(el => {
+          if (el.matches(':disabled') || el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
+          if (kind === 'locationSearch' && el.readOnly) return false;
+          if (sel === selector && kind === 'addphoto' && el.tagName === 'LABEL' && el.control?.type !== 'file') return false;
+          const rect = el.getBoundingClientRect();
+          const style = getComputedStyle(el);
+          if (rect.width <= 0 || rect.height <= 0 || style.visibility !== 'visible') return false;
+          const linked = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+            .map(id => document.getElementById(id)?.textContent || '').join(' ');
+          const text = kind === 'locationSearch' ? el.placeholder :
+            (el.tagName === 'INPUT' ? el.value : (el.innerText ?? el.textContent));
+          const cleanVal = v => {
+            const n = normalize(v);
+            return (kind === 'addphoto' || kind === 'unggah')
+              ? n.replace(/\s*\(?\d+\s*\/\s*\d+\)?\s*$/g, '').trim()
+              : n;
+          };
+          return [linked, el.getAttribute('aria-label'), text].some(value => allowed.includes(cleanVal(value)));
+        });
+        return list.filter(el => !list.some(other => other !== el && el.contains(other)));
+      };
+      let unique = findMatches(selector);
+      if (!unique.length && (kind === 'addphoto' || kind === 'unggah')) {
+        unique = findMatches('div, span, label');
+      }
       return { el: unique.length === 1 ? unique[0] : null, ambiguous: unique.length > 1 };
     }
 
@@ -1913,11 +1982,44 @@
     function logPhoto(accName, msg) {
       const box = document.getElementById('photo-report');
       if (!box) return;
+      const bar = document.getElementById('photo-report-bar');
+      if (bar) bar.classList.remove('hidden');
       const row = document.createElement('div');
-      row.innerText = `${accName}: ${msg}`;
+      row.textContent = `${accName}: ${msg}`;
       box.appendChild(row);
       while (box.children.length > 300) box.removeChild(box.firstChild);
       if (!box.__raf) box.__raf = requestAnimationFrame(() => { box.__raf = 0; box.scrollTop = box.scrollHeight; });
+    }
+
+    async function copyPhotoReport() {
+      const box = document.getElementById('photo-report');
+      const btn = document.getElementById('copy-photo-report-btn');
+      if (!box) return;
+      const lines = Array.from(box.children).map(el => el.textContent).join('\n').trim();
+      if (!lines) return;
+      let ok = false;
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(lines);
+          ok = true;
+        }
+      } catch (e) {}
+      if (!ok) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = lines;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand('copy');
+          ta.remove();
+        } catch (e) {}
+      }
+      if (btn && ok) {
+        const prev = btn.innerHTML;
+        btn.innerHTML = '<i class="fa-solid fa-check text-emerald-400"></i> Tersalin!';
+        setTimeout(() => { btn.innerHTML = prev; }, 1600);
+      }
     }
 
     function buildPhotoInjectScript(photos) {
@@ -1940,9 +2042,7 @@
             const resolve = ${marketplaceControl.toString()};
             const upload = resolve('unggah');
             const add = resolve('addphoto');
-            if (upload.ambiguous || (!upload.el && add.ambiguous)) return 'Target foto ambigu';
             var addEl = upload.el || add.el;
-            if (!addEl) return 'Target foto tidak ditemukan';
 
             function fileInputsNear(el) {
               var res = [];
@@ -1963,8 +2063,13 @@
               return !a || a.indexOf('image') > -1;
             }
             var targets = (near.length ? near : allInputs).filter(i => imgOk(i) && !i.matches(':disabled'));
-            if (targets.length > 1) return 'Input foto ambigu';
-            info.push('input=' + allInputs.length + ' dekat=' + near.length + ' tombol=' + (addEl ? addEl.tagName : 'tidak ada'));
+            var multiTarget = targets.find(function(i) { return i.multiple; });
+            if (multiTarget) targets = [multiTarget];
+            if (!addEl && !targets.length) {
+              if (upload.ambiguous || add.ambiguous) return 'Target foto ambigu';
+              return 'Target foto tidak ditemukan';
+            }
+            info.push('input=' + allInputs.length + ' dekat=' + near.length + ' target=' + targets.length + ' tombol=' + (addEl ? addEl.tagName : 'tidak ada'));
 
             function setFiles(input, list, useReactFallback) {
               var dt = new DataTransfer();
@@ -1974,7 +2079,7 @@
               input.dispatchEvent(new Event('change', { bubbles: true }));
               if (useReactFallback) {
                 try {
-                  var k = Object.keys(input).find(function(x) { return x.indexOf('__reactProps') === 0; });
+                  var k = Object.keys(input).find(function(x) { return x.indexOf('__reactProps') === 0 || x.indexOf('__reactEventHandlers') === 0; });
                   if (k && input[k] && typeof input[k].onChange === 'function') {
                     input[k].onChange({
                       target: input, currentTarget: input, type: 'change',
@@ -1999,16 +2104,26 @@
             // Cegat input file yang dibuat/diklik Facebook agar dialog file Windows tidak muncul
             function installInterceptor() {
               window.__pendingPhotoFiles = files;
+              window.__pendingPhotoIndex = 0;
               window.__pendingPhotoUsed = false;
               window.__setPhotoFiles = setFiles;
+              function feedInput(inp) {
+                var list = window.__pendingPhotoFiles || [];
+                var idx = window.__pendingPhotoIndex || 0;
+                if (idx >= list.length) return false;
+                var batch = inp.multiple ? list.slice(idx) : [list[idx]];
+                window.__pendingPhotoIndex = idx + batch.length;
+                window.__pendingUsedAt = Date.now();
+                window.__pendingPhotoUsed = window.__pendingPhotoIndex >= list.length;
+                window.__setPhotoFiles(inp, batch, true);
+                return true;
+              }
               if (window.__fileClickPatched) return;
               window.__fileClickPatched = true;
               var origClick = HTMLInputElement.prototype.click;
               HTMLInputElement.prototype.click = function() {
                 if (this.type === 'file' && window.__pendingPhotoFiles && !window.__pendingPhotoUsed) {
-                  window.__pendingPhotoUsed = true; window.__pendingUsedAt = Date.now();
-                  window.__setPhotoFiles(this, this.multiple ? window.__pendingPhotoFiles : [window.__pendingPhotoFiles[0]], true);
-                  return;
+                  if (feedInput(this)) return;
                 }
                 return origClick.apply(this, arguments);
               };
@@ -2024,16 +2139,20 @@
                 if (inp) {
                   e.preventDefault();
                   e.stopPropagation();
-                  window.__pendingPhotoUsed = true; window.__pendingUsedAt = Date.now();
-                  window.__setPhotoFiles(inp, inp.multiple ? window.__pendingPhotoFiles : [window.__pendingPhotoFiles[0]], true);
+                  feedInput(inp);
                 }
               }, true);
             }
 
             // Klik tombol "Tambahkan foto" dilakukan oleh aplikasi (klik asli), bukan di sini
             if (attempt === 1) {
-              info.push('cara=cegat+klik-asli');
               installInterceptor();
+              if (!addEl && targets.length) {
+                info.push('cara=cegat+input-langsung');
+                assignToInputs(true);
+              } else {
+                info.push('cara=cegat+klik-asli');
+              }
             } else if (attempt === 2) {
               info.push('cara=cegat+input+react+klik-asli');
               installInterceptor();
@@ -2876,7 +2995,7 @@
     }
 
     // Skrip yang dijalankan di dalam halaman untuk 1 iklan (tidak diubah isinya, hanya dibungkus fungsi)
-    function buildFillScript(d) {
+    function buildFillScript(d, allowSubmit = false) {
       const categoryTarget = d.categoryTarget;
       const location = d.location;
       const price = d.price;
@@ -2965,22 +3084,40 @@
 
             function findFormFields() {
               const normalize = value => String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
+              const cleanLabel = value => normalize(value).replace(/\\s*\\((?:rp|idr)\\)\\s*$/i, '').replace(/[?:*]+$/g, '').trim();
               const aliases = {
-                title: ['title', 'judul', 'apa yang anda jual', 'what are you selling', 'título'],
-                price: ['price', 'harga', 'rp', 'idr', 'precio'],
+                title: ['title', 'judul', 'apa yang anda jual', 'apa yang anda jual?', 'what are you selling', 'what are you selling?', 'título'],
+                price: ['price', 'harga', 'harga (rp)', 'rp', 'idr', 'precio'],
                 description: ['description', 'keterangan', 'deskripsi', 'descripción']
               };
               const candidates = Array.from(document.querySelectorAll('input, textarea')).filter(el =>
                 (el.tagName === 'TEXTAREA' || ['text', 'number', 'tel'].includes(el.type)) &&
                 !el.readOnly && !el.matches(':disabled') &&
                 !el.closest('[inert], [hidden], [aria-hidden="true"], [aria-disabled="true"]') && isVisible(el));
+              const nearbyTexts = el => {
+                const out = [];
+                try {
+                  let p = el.parentElement;
+                  for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+                    const kids = p.children ? Array.from(p.children) : [];
+                    for (const child of kids) {
+                      if (!child || child === el || (child.contains && child.contains(el))) continue;
+                      const t = cleanLabel(child.textContent);
+                      if (t && t.length <= 40) out.push(t);
+                    }
+                    const pt = cleanLabel(p.textContent);
+                    if (pt && pt.length <= 40) out.push(pt);
+                  }
+                } catch (e) {}
+                return out;
+              };
               const ranked = candidates.map(el => {
                 const identifiers = [el.id, el.name].map(normalize);
                 const labelIds = (el.getAttribute('aria-labelledby') || '').trim().split(/\\s+/).filter(Boolean);
                 const linkedText = labelIds.map(id => document.getElementById(id)?.textContent || '').join(' ');
                 const labels = [linkedText, el.getAttribute('aria-label'),
-                  ...Array.from(el.labels || [], label => label.textContent)].map(normalize);
-                return { el, identifiers, labels, placeholder: normalize(el.placeholder) };
+                  ...Array.from(el.labels || [], label => label.textContent)].map(cleanLabel);
+                return { el, identifiers, labels, placeholder: cleanLabel(el.placeholder), nearby: nearbyTexts(el) };
               });
               function resolve(key) {
                 const matches = ranked.filter(({ el }) => key === 'description' ? el.tagName === 'TEXTAREA' :
@@ -2988,7 +3125,8 @@
                 const tiers = [
                   row => row.identifiers.includes(key),
                   row => row.labels.some(label => aliases[key].includes(label)),
-                  row => aliases[key].includes(row.placeholder)
+                  row => aliases[key].includes(row.placeholder),
+                  row => row.nearby.some(label => aliases[key].includes(label))
                 ];
                 for (const test of tiers) {
                   const found = matches.filter(test);
@@ -3000,7 +3138,7 @@
               const price = resolve('price');
               const desc = resolve('description');
               const selected = [title.el, price.el, desc.el].filter(Boolean);
-              const scopes = new Set(selected.map(el => el.form));
+              const scopes = new Set(selected.map(el => el.form).filter(Boolean));
               return { titleEl: title.el, priceEl: price.el, descEl: desc.el,
                 ambiguous: title.ambiguous || price.ambiguous || desc.ambiguous ||
                   new Set(selected).size !== selected.length || scopes.size > 1 };
@@ -3104,11 +3242,20 @@
                   if ((window.__photoAttempts || 0) >= 3) return 'PHOTO_FAILED';
                   return 'NEED_PHOTOS';
                 }
+                if (window.__pendingPhotoFiles && (window.__pendingPhotoIndex || 0) < window.__pendingPhotoFiles.length &&
+                    (window.__pendingPhotoIndex || 0) > 0) {
+                  if (Date.now() - (window.__pendingUsedAt || 0) < 1200) return 'WAITING_UPLOAD';
+                  if (resolveControl('addphoto').el || resolveControl('unggah').el) return 'NEED_NEXT_PHOTO';
+                }
                 const sinceUpload = Date.now() - (window.__photosDoneAt || 0);
                 const gotPreview = document.images.length > (window.__imgBase || 0) ||
-                  !!document.querySelector('img[src^="blob:"], img[src^="data:"]');
+                  !!document.querySelector('img[src^="blob:"], img[src^="data:"], [style*="blob:"], [style*="data:image"]');
                 if (!gotPreview) {
-                  if (sinceUpload > 9000) { window.__photosDone = false; return 'NEED_PHOTOS_RETRY'; }
+                  if (sinceUpload > 9000) {
+                    if ((window.__photoAttempts || 0) >= 3) return 'PHOTO_FAILED';
+                    window.__photosDone = false;
+                    return 'NEED_PHOTOS_RETRY';
+                  }
                   return 'WAITING_UPLOAD';
                 }
                 if (sinceUpload < 3000) return 'WAITING_UPLOAD';
@@ -3134,12 +3281,65 @@
                 else { planType('desc', descEl, targetDesc); return 'NEED_TYPING'; }
               }
 
-              const categoryPicker = resolveControl('category', titleEl.form || document);
-              if (categoryPicker.ambiguous || (categoryPicker.el && window.__categoryClickAttempted)) return 'WAITING_CATEGORY_RETURN';
-              if (categoryPicker.el && !targetCategory) return 'WAITING_CATEGORY_RETURN';
-              if (categoryPicker.el) {
-                simulateClick(categoryPicker.el);
-                return 'OPENING_CATEGORY_MENU';
+              if (targetCategory) {
+                const scope = titleEl.form || document;
+                const normalizeCategory = value => String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
+                const wanted = normalizeCategory(targetCategory);
+                const categoryLabels = ['category', 'kategori', 'categoría'];
+                const visibleCatControls = Array.from(scope.querySelectorAll('select, [role="combobox"], button, [role="button"], a[href]')).filter(el =>
+                  isVisible(el) && !el.matches(':disabled') &&
+                  !el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]'));
+                let controls = visibleCatControls.filter(el => {
+                  const linked = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)
+                    .map(id => document.getElementById(id)?.textContent || '').join(' ');
+                  return [el.id, el.getAttribute('name'), el.getAttribute('aria-label'), linked,
+                    ...Array.from(el.labels || [], label => label.textContent)]
+                    .some(label => categoryLabels.includes(normalizeCategory(label)));
+                });
+                if (!controls.length) {
+                  controls = visibleCatControls.filter(el => {
+                    try {
+                      let p = el.parentElement;
+                      for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+                        const kids = p.children ? Array.from(p.children) : [];
+                        if (kids.some(c => c !== el && !(c.contains && c.contains(el)) && categoryLabels.includes(normalizeCategory(c.textContent)))) return true;
+                      }
+                    } catch (e) {}
+                    return false;
+                  });
+                }
+                const picker = resolveControl('category', scope);
+                const candidates = [...new Set([...controls, ...(picker.el ? [picker.el] : [])])];
+                if (picker.ambiguous || candidates.length !== 1) return 'WAITING_CATEGORY_CONTROL';
+                const control = candidates[0];
+                const native = control.tagName === 'SELECT';
+                const selection = native ? control.selectedOptions[0]?.textContent : (control.innerText ?? control.textContent);
+                if ((native && !control.value) || normalizeCategory(selection) !== wanted) {
+                  if (Date.now() - (window.__categoryActionAt || 0) < 2500) return 'WAITING_CATEGORY_VALUE';
+                  if ((window.__categoryActions || 0) >= 4) return 'WAITING_CATEGORY_VALUE';
+                  if (native) {
+                    const matches = Array.from(control.options).filter(option => option.value && !option.matches(':disabled') &&
+                      normalizeCategory(option.textContent) === wanted);
+                    if (matches.length !== 1) return 'WAITING_CATEGORY_OPTION';
+                    control.value = matches[0].value;
+                    control.dispatchEvent(new Event('input', { bubbles: true }));
+                    control.dispatchEvent(new Event('change', { bubbles: true }));
+                  } else {
+                    const listId = control.getAttribute('aria-controls');
+                    const list = listId && document.getElementById(listId);
+                    if (control.getAttribute('aria-expanded') === 'true') {
+                      if (!list) return 'WAITING_CATEGORY_OPTION';
+                      const option = resolveControl('option', list, targetCategory).el;
+                      if (!option) return 'WAITING_CATEGORY_OPTION';
+                      simulateClick(option);
+                    } else {
+                      simulateClick(control);
+                    }
+                  }
+                  window.__categoryActions = (window.__categoryActions || 0) + 1;
+                  window.__categoryActionAt = Date.now();
+                  return 'WAITING_CATEGORY_VALUE';
+                }
               }
 
               // Lokasi iklan sesuai menu / Excel: dikerjakan aplikasi (klik & ketik asli), publikasi menunggu sampai selesai
@@ -3153,20 +3353,35 @@
 
               if (pubBtn) {
                 if (digitsOf(priceEl.value) !== targetPrice) return 'PRICE_RETRY';
+                if (normNl(titleEl.value) !== normNl(targetTitle) ||
+                    (descEl && normNl(descEl.value) !== normNl(targetDesc))) return 'WAITING_LISTING_VALUES';
+                if (!${allowSubmit}) return 'READY_TO_SUBMIT';
+                if (window.__marketplaceSubmitDispatched) return 'SUBMIT_DISPATCHED';
+                window.__marketplaceSubmitDispatched = true;
                 simulateClick(pubBtn);
-                return 'PUBLISHED';
+                return 'SUBMIT_DISPATCHED';
               }
 
               return 'ALL_DONE';
             }
 
+            const path = new URL(window.location.href).pathname;
+            const createHeading = Array.from(document.querySelectorAll('h1, h2, [role="heading"]')).some(el =>
+              isVisible(el) && /^(tawaran baru|new listing|create (a )?listing)$/i.test(el.textContent.trim()));
+            if (!titleEl && !priceEl && !descEl && !fields.ambiguous &&
+                (/^\\/marketplace\\/(?:selling\\/)?create(?:\\/|$)/.test(path) || createHeading)) {
+              window.__listingFieldsWaitAt = window.__listingFieldsWaitAt || Date.now();
+              if (Date.now() - window.__listingFieldsWaitAt < 30000) return 'WAITING_LISTING_FIELDS';
+              return 'LISTING_FIELDS_UNAVAILABLE';
+            }
+            window.__listingFieldsWaitAt = 0;
+
             const isNavigating = sessionStorage.getItem('__isNavigatingToSell');
        
             if (!isNavigating) {
-              sessionStorage.setItem('__isNavigatingToSell', 'true');
-         
               const sell = resolveControl('jual');
               if (sell.ambiguous) return 'WAITING_SELL_CONTROL';
+              sessionStorage.setItem('__isNavigatingToSell', 'true');
               const sellBtn = sell.el;
 
               if (sellBtn) {
@@ -3215,9 +3430,12 @@
       }
       await humanWait(1200, sp);
       try {
-        await safeExec(wv, "sessionStorage.removeItem('__isNavigatingToSell'); sessionStorage.removeItem('__mpPhotoSaved'); window.__photoAttempts = 0; window.__pendingPhotoUsed = false; window.__categoryClickAttempted = false; window.__locationClickAttempted = false; window.__skipClickAttempted = false; window.__photosDone = false; window.__photosDoneAt = 0; window.__typeAttempts = {}; window.__typePlan = null; window.__locationDone = false; window.__locVerified = false; sessionStorage.removeItem('__smLocDone');");
+        await safeExec(wv, "sessionStorage.removeItem('__isNavigatingToSell'); sessionStorage.removeItem('__mpPhotoSaved'); window.__photoAttempts = 0; window.__pendingPhotoUsed = false; window.__categoryClickAttempted = false; window.__locationClickAttempted = false; window.__skipClickAttempted = false; window.__photosDone = false; window.__photosDoneAt = 0; window.__typeAttempts = {}; window.__typePlan = null; window.__locationDone = false; window.__locVerified = false; window.__listingFieldsWaitAt = 0; sessionStorage.removeItem('__smLocDone');");
       } catch (e) {}
 
+      try {
+        await safeExec(wv, 'window.__categoryActions = 0; window.__categoryActionAt = 0;');
+      } catch (e) {}
       const fillScript = buildFillScript({
         categoryTarget: d.categoryTarget, location: d.location, price: d.price,
         title: d.title, desc: d.desc, photoCount: photos.length
@@ -3243,6 +3461,35 @@
           console.warn(`[${acc.id}] proses error:`, err && err.message ? err.message : err);
         }
 
+        if (status === 'READY_TO_SUBMIT') {
+          const confirmation = `Array.from(document.querySelectorAll('[role="status"], [role="alert"]')).some(el =>
+            el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' &&
+            /^(listing published|your listing (?:was|has been) published|tawaran (?:berhasil|telah) dipublikasikan)[.!]?$/i.test(el.textContent.trim()))`;
+          const beforeSubmit = await safeExec(wv, confirmation, 5000);
+          if (beforeSubmit !== false) {
+            result = 'GAGAL: konfirmasi publikasi tidak siap';
+            break;
+          }
+          if (run.cancelled) break;
+          // Claim the attempt before crossing into the guest. A timeout can hide a dispatched click.
+          result = 'SUBMIT_UNCONFIRMED';
+          const dispatched = await safeExec(wv, buildFillScript({ ...d, photoCount: photos.length }, true), 25000).catch(() => null);
+          if (dispatched && dispatched !== 'SUBMIT_DISPATCHED') {
+            result = 'GAGAL: form berubah sebelum publikasi';
+            break;
+          }
+          const confirmUntil = Date.now() + 20000;
+          while (!run.cancelled && Date.now() < confirmUntil) {
+            if (await safeExec(wv, confirmation, 4000).catch(() => null) === true) {
+              log('✅ Dipublikasikan');
+              result = 'OK';
+              break;
+            }
+            await sleep(500);
+          }
+          break;
+        }
+
         // Halaman tidak merespons berturut-turut -> hentikan percobaan ini, pekerja akan mengulang dari awal
         if (status === null && !run.cancelled) {
           nullStreak++;
@@ -3258,7 +3505,7 @@
 
         // ===== DETEKSI MACET: status yang sama terlalu lama -> pulihkan bertahap, lalu gagalkan agar diulang =====
         if (status !== lastStatus) { lastStatus = status; sameSince = Date.now(); }
-        if (['NEED_TYPING', 'NEED_LOCATION', 'NEED_PHOTOS', 'NEED_PHOTOS_RETRY', 'PHOTO_UPLOAD_MODAL', 'PHOTO_PREVIEW', 'PRICE_RETRY', 'VERIFY_LOCATION'].indexOf(status) > -1) sameSince = Date.now(); // status aksi: sedang bekerja, bukan macet
+        if (['NEED_TYPING', 'NEED_LOCATION', 'NEED_PHOTOS', 'NEED_PHOTOS_RETRY', 'NEED_NEXT_PHOTO', 'PHOTO_UPLOAD_MODAL', 'PHOTO_PREVIEW', 'PRICE_RETRY', 'VERIFY_LOCATION'].indexOf(status) > -1) sameSince = Date.now(); // status aksi: sedang bekerja, bukan macet
         const stalledMs = Date.now() - sameSince;
         try {
           if (status === 'WAITING' || status === 'NAVIGATING') {
@@ -3311,6 +3558,12 @@
           console.warn(`[${acc.id}] pemulihan macet error:`, err && err.message ? err.message : err);
         }
 
+        if (status === 'LISTING_FIELDS_UNAVAILABLE') {
+          log('❌ Form listing terbuka, tetapi kolom judul/harga tidak muncul dalam 30 detik');
+          result = 'GAGAL: kolom listing tidak tersedia';
+          break;
+        }
+
         if (status === 'NOT_LOGGED_IN') {
           log('⏭️ Belum login, dilewati');
           result = 'NOT_LOGGED_IN';
@@ -3353,19 +3606,44 @@
             }
           }
           if (status === 'NEED_PHOTOS' || status === 'NEED_PHOTOS_RETRY') {
-            const res = await safeExec(wv, buildPhotoInjectScript(photos), 90000);
-            console.log(`[${acc.id}] Injeksi foto: ${res}`);
-            log(res);
-            // Klik asli pada "Tambahkan foto" supaya Facebook memicu pemilihan file (yang sudah dicegat)
-            await humanWait(300, sp);
-            if (/^(Target foto|Input foto)/.test(res || '')) { result = 'GAGAL: foto'; break; }
+            // CARA UTAMA: DOM.setFileInputFiles lewat CDP. Menembus value tracker React/Facebook.
+            // Hanya dicoba sekali di percobaan pertama; bila pratinjau tetap tak muncul, metode lama dipakai.
+            const photosTried = await safeExec(wv, 'window.__photoAttempts || 0', 4000);
+            let cdp = null;
+            if (!photosTried) cdp = await uploadPhotosViaCdp(wv, photos);
+            if (cdp && cdp.ok) {
+              // Tandai unggahan agar state machine menunggu pratinjau nyata, bukan menyuntik ulang.
+              await safeExec(wv, "window.__imgBase = document.images.length; window.__photoAttempts = (window.__photoAttempts || 0) + 1; window.__photosDone = true; window.__photosDoneAt = Date.now(); window.__pendingPhotoFiles = window.__pendingPhotoFiles || []; window.__pendingPhotoIndex = (window.__pendingPhotoFiles || []).length; window.__pendingPhotoUsed = true; window.__pendingUsedAt = Date.now();", 8000);
+              log(`🚀 Upload foto via CDP (DOM.setFileInputFiles): ${cdp.count} file, menunggu pratinjau…`);
+              // Tunggu pratinjau NYATA (gambar/blob) benar-benar muncul sebelum lanjut isi form.
+              const previewSeen = await waitForPhotoPreview(wv, 20000);
+              if (previewSeen) log('🖼️ Pratinjau foto terdeteksi, lanjut isi form');
+              else log('⚠️ Pratinjau foto belum terdeteksi setelah CDP upload');
+            } else {
+              if (cdp && cdp.error) log(`ℹ️ CDP upload tidak tersedia (${cdp.error}); pakai fallback DOM`);
+              const res = await safeExec(wv, buildPhotoInjectScript(photos), 90000);
+              console.log(`[${acc.id}] Injeksi foto: ${res}`);
+              log(res);
+              // Klik asli pada "Tambahkan foto" supaya Facebook memicu pemilihan file (yang sudah dicegat)
+              await humanWait(300, sp);
+              if (/^(Target foto|Input foto)/.test(res || '')) { result = 'GAGAL: foto'; break; }
+              const uploadControl = await safeExec(wv, `(${marketplaceControl.toString()})('unggah').el !== null`);
+              const addLabel = uploadControl ? 'Unggah foto' : 'Tambahkan foto';
+              const addPt = await safeExec(wv, buildCenterScript(uploadControl ? 'unggah' : 'addphoto'));
+              if (addPt && realClickWebview(wv, addPt)) {
+                log(`Klik asli "${addLabel}"`);
+              } else if (/target=[1-9]/.test(res || '')) {
+                log('ℹ️ Input foto diisi langsung, menunggu pratinjau…');
+              } else {
+                log('⚠️ Tombol foto tidak ditemukan');
+              }
+            }
+          }
+          if (status === 'NEED_NEXT_PHOTO') {
             const uploadControl = await safeExec(wv, `(${marketplaceControl.toString()})('unggah').el !== null`);
-            const addLabel = uploadControl ? 'Unggah foto' : 'Tambahkan foto';
             const addPt = await safeExec(wv, buildCenterScript(uploadControl ? 'unggah' : 'addphoto'));
             if (addPt && realClickWebview(wv, addPt)) {
-              log(`Klik asli "${addLabel}"`);
-            } else {
-              log('⚠️ Tombol foto tidak ditemukan');
+              log(`Klik asli "${uploadControl ? 'Unggah foto' : 'Tambahkan foto'}" (foto berikutnya)`);
             }
           }
           if (status === 'PHOTO_UPLOAD_MODAL') {
@@ -3387,14 +3665,14 @@
         }
 
         if (status === 'PHOTO_FAILED') { log('❌ Foto gagal terunggah setelah 3 cara. Tidak dipublikasikan.'); result = 'GAGAL: foto'; break; }
-        if (status === 'PUBLISHED') { log('✅ Dipublikasikan'); result = 'OK'; break; }
-        if (status === 'SKIPPED') { result = 'OK'; break; }
+        if (status === 'SKIPPED') { result = 'GAGAL: form publikasi tidak tersedia'; break; }
         if (status === 'ALL_DONE') { result = 'GAGAL: tombol Publikasikan tidak ditemukan'; break; }
         if (locationFailed) { result = 'GAGAL: lokasi'; break; }
 
         await new Promise(r => setTimeout(r, Math.round(1300 * sp.mult)));
       }
 
+      if (result === 'SUBMIT_UNCONFIRMED') return result;
       if (run.cancelled) return 'CANCELLED';
       // Setelah iklan terbit: lewati tawaran grup, lalu kembali ke halaman awal Marketplace
       if (result === 'OK') await finishAfterPublish(wv, acc.name, sp);
@@ -3406,13 +3684,12 @@
     // - Iklan yang gagal diulang dari awal sampai MAX_JOB_ATTEMPTS kali sebelum dinyatakan gagal.
     const MAX_JOB_ATTEMPTS = 3;
 
-    async function runAccountQueue(acc, queue, ctx) {
-      const wv = document.getElementById(`wv-${acc.id}`);
+    async function runAccountQueue(acc, queue, ctx, wv) {
       let okCount = 0;
       let failCount = 0;
       if (!wv) return { okCount, failCount };
 
-      const stop = () => ctx.run.cancelled;
+      const stop = () => ctx.run.cancelled || !wv.isConnected;
       const log = m => logPhoto(acc.name, m);
 
       if (queue.length === 0) {
@@ -3451,8 +3728,15 @@
         let attempt = 0;
         while (!stop()) {
           // PENDING: tunggu layar siap (login + halaman termuat), dicoba terus sampai berjalan
-          const ready = await waitUntilAccountReady(acc, { shouldStop: stop, log });
-          if (!ready) { res = stop() ? 'CANCELLED' : 'GAGAL: layar tidak tersedia'; break; }
+          if (ctx.requireReady) {
+            const status = await marketplaceTargetReady(acc.groupId, acc.id, wv, ctx.run);
+            if (status !== 'ready') {
+              setCardState(acc.id, 'idle');
+              return { okCount, failCount, status };
+            }
+          }
+          const ready = ctx.requireReady || await waitUntilAccountReady(acc, { shouldStop: stop, log, view: wv });
+          if (!ready || stop()) { res = stop() ? 'CANCELLED' : 'GAGAL: layar tidak tersedia'; break; }
 
           attempt++;
           setCardState(acc.id, 'running', `${progress}${attempt > 1 ? ` · ulang ${attempt}/${MAX_JOB_ATTEMPTS}` : ''}`);
@@ -3460,9 +3744,19 @@
           log(`▶️ ${progress}: ${d.title} @ ${d.location || '-'} (${photos.length} foto)${attempt > 1 ? ` — percobaan ${attempt}/${MAX_JOB_ATTEMPTS}` : ''}`);
 
           res = await postOneListing(acc, wv, d, photos, ctx.sp, ctx.run);
+          if (res === 'SUBMIT_UNCONFIRMED') {
+            failCount++;
+            log(`⚠️ ${progress}: hasil publikasi belum pasti. Periksa Marketplace sebelum menjalankan ulang.`);
+            setCardState(acc.id, 'error', 'Perlu verifikasi · hasil publikasi belum pasti');
+            return { okCount, failCount, status: 'submit-unconfirmed' };
+          }
           if (res === 'OK' || res === 'CANCELLED') break;
 
           if (res === 'NOT_LOGGED_IN') {
+            if (ctx.requireReady) {
+              setCardState(acc.id, 'idle');
+              return { okCount, failCount, status: 'login-required' };
+            }
             // Bukan kegagalan iklan: layar kembali PENDING, tunggu login lalu coba lagi
             attempt--;
             setCardState(acc.id, 'pending', 'Pending · menunggu login…');
@@ -3489,11 +3783,12 @@
         if (n < queue.length - 1 && !stop()) await humanWait(rand(3000, 6000), ctx.sp);
       }
 
-      log(`🏁 Selesai: ${okCount} berhasil, ${failCount} gagal/dilewati`);
-      if (stop()) setCardState(acc.id, 'idle');
+      const interrupted = stop() || okCount + failCount < queue.length;
+      log(`🏁 ${interrupted ? 'Dihentikan' : 'Selesai'}: ${okCount} berhasil, ${failCount} gagal/dilewati`);
+      if (interrupted) setCardState(acc.id, 'idle', 'Dihentikan · antrean belum selesai');
       else if (failCount === 0) setCardState(acc.id, 'done', `Selesai · ${okCount} iklan terbit`);
       else setCardState(acc.id, 'error', `Selesai · ${okCount} OK, ${failCount} gagal`);
-      return { okCount, failCount };
+      return { okCount, failCount, status: interrupted ? 'cancelled' : undefined };
     }
 
     function setRunUi(running) {
@@ -3514,13 +3809,140 @@
       }
     }
 
+    function marketplaceQueueView(groupId, id) {
+      if (POPOUT) return window.opener?.marketplaceQueueView(groupId, id) || null;
+      if (!fbAllowed(groupId)) return null;
+      const grid = document.getElementById(fbGridId(groupId));
+      const views = document.querySelectorAll('#' + CSS.escape('wv-' + id));
+      const view = views[0];
+      if (views.length !== 1 || !view.isConnected || !grid?.contains(view) ||
+          view.getAttribute('partition') !== 'persist:fb_session_static_' + id) return null;
+      return view;
+    }
+
+    function marketplaceQueueOwner(groupId) {
+      if (POPOUT && groupId !== POPOUT_GID) return window.opener?.marketplaceQueueOwner(groupId) || null;
+      if (POPOUT && groupId === POPOUT_GID) return window;
+      const owner = popoutWins['facebook:' + groupId] || window;
+      return owner.closed ? null : owner;
+    }
+
+    async function marketplaceQueueRoute(account, queue, ctx) {
+      let owner;
+      let timer;
+      try {
+        owner = account.owner;
+        if (!owner || owner.closed) return 'window-unavailable';
+        if (typeof owner.marketplaceQueueDispatch !== 'function') return 'view-unavailable';
+        const closed = new Promise(resolve => {
+          timer = setInterval(() => {
+            if (owner.closed) resolve('window-unavailable');
+          }, 250);
+        });
+        return await Promise.race([
+          owner.marketplaceQueueDispatch(account.groupId, account.id, queue, { ...ctx, origin: window }),
+          closed
+        ]);
+      } catch (error) {
+        return owner?.closed ? 'window-unavailable' : 'dispatch-unavailable';
+      } finally {
+        if (timer !== undefined) clearInterval(timer);
+      }
+    }
+
+    const marketplaceDispatches = new Map();
+
+    function marketplaceQueueDispatch(groupId, id, queue, ctx) {
+      const key = JSON.stringify([groupId, id]);
+      const pending = marketplaceDispatches.get(key);
+      if (pending) return pending.run === ctx.run ? pending.result : Promise.resolve('owner-busy');
+      const result = Promise.resolve()
+        .then(() => marketplaceDispatchAccount(groupId, id, queue, ctx))
+        .finally(() => marketplaceDispatches.delete(key));
+      marketplaceDispatches.set(key, { run: ctx.run, result });
+      return result;
+    }
+
+    async function marketplaceTargetReady(groupId, id, view, run) {
+      const deadline = Date.now() + 45000;
+      while (Date.now() < deadline) {
+        if (run.cancelled) return 'cancelled';
+        if (marketplaceQueueView(groupId, id) !== view) return 'view-unavailable';
+        if (view.__domReady) {
+          let url;
+          try { url = new URL(view.getURL()); } catch (error) { return 'view-unavailable'; }
+          if (url.protocol !== 'https:' || !['facebook.com', 'm.facebook.com', 'www.facebook.com', 'web.facebook.com'].includes(url.hostname)) {
+            return 'view-unavailable';
+          }
+          if (/login|checkpoint|recover|challenge|two.factor/i.test(url.pathname)) return 'login-required';
+          const status = await checkAccountReady(id, view);
+          if (run.cancelled) return 'cancelled';
+          if (marketplaceQueueView(groupId, id) !== view) return 'view-unavailable';
+          if (view.__domReady && view.getURL() === url.href) {
+            if (status === 'login') return 'login-required';
+            if (status === 'ready' && /^\/marketplace(?:\/|$)/.test(url.pathname)) return 'ready';
+            if (status === 'missing' || status === 'ready') return 'view-unavailable';
+          }
+        }
+        await sleep(250);
+      }
+      return 'view-unavailable';
+    }
+
+    async function marketplaceDispatchAccount(groupId, id, queue, ctx) {
+      if (typeof POPOUT !== 'undefined' && POPOUT && groupId !== POPOUT_GID) return 'view-unavailable';
+      if (!Array.isArray(queue) || queue.some(job => !job || !job.data || typeof job.data !== 'object' ||
+          !Object.hasOwn(job.data, 'title') || !Object.hasOwn(job.data, 'price'))) return 'queue-invalid';
+      let account;
+      try {
+        [account] = marketplaceQueueAccounts(accountList, [{ facebookTargetAccountIds: [id] }]);
+        if (account.groupId !== groupId) return 'account-unavailable';
+      } catch (error) {
+        return 'account-unavailable';
+      }
+      if (!fbAllowed(groupId) && marketplaceQueueOwner(groupId) !== window) return 'view-unavailable';
+      let view = marketplaceQueueView(groupId, id);
+      if (!view && (document.querySelectorAll('#' + CSS.escape('wv-' + id)).length ||
+          document.getElementById('card-' + id))) return 'view-unavailable';
+      if (ctx.run.cancelled || ctx.origin?.closed) return 'cancelled';
+      const localRun = currentRun !== ctx.run;
+      if (localRun && currentRun && !currentRun.finished && currentRun.source !== ctx.run) return 'owner-busy';
+      if (localRun && (!currentRun || currentRun.finished)) {
+        currentRun = {
+          source: ctx.run, pending: 0, finished: false,
+          get cancelled() { return ctx.origin.closed || this.source.cancelled; },
+          set cancelled(value) { this.source.cancelled = value; }
+        };
+        setRunUi(true);
+      }
+      const run = localRun ? currentRun : ctx.run;
+      if (localRun) run.pending++;
+      try {
+        if (!view) {
+          renderGridCard(account, groupId, { queueTarget: true });
+          view = marketplaceQueueView(groupId, id);
+          if (!view) return 'view-unavailable';
+          fbPlaceGrids();
+        }
+        const status = await marketplaceTargetReady(groupId, id, view, run);
+        if (status !== 'ready') return status;
+        const result = await runAccountQueue(account, queue, { ...ctx, run, requireReady: true }, view);
+        if (marketplaceQueueView(groupId, id) !== view) return 'view-unavailable';
+        return run.cancelled ? 'cancelled' : result?.status || 'finished';
+      } finally {
+        if (localRun && --run.pending === 0) { run.finished = true; setRunUi(false); }
+      }
+    }
+
     function marketplaceQueueAccounts(accounts, rows) {
       const snapshots = rows.map(row => row?.facebookTargetAccountIds);
       const first = snapshots.find(ids => ids !== undefined);
-      if (first === undefined) return accounts.slice();
-      if (!Array.isArray(first) || !first.length) throw new Error('Pilih akun target Facebook untuk listing.');
-      const selected = new Set(first);
-      if (snapshots.some(ids => !Array.isArray(ids) || ids.length !== selected.size || new Set(ids).size !== selected.size || ids.some(id => !selected.has(id)))) {
+      const legacy = first === undefined;
+      const ids = legacy ? accounts.map(account => account?.id) : first;
+      if (!legacy && (!Array.isArray(ids) || !ids.length)) throw new Error('Pilih akun target Facebook untuk listing.');
+      if (ids.some(id => typeof id !== 'string' || !id.trim())) throw new Error('ID target akun Facebook tidak valid.');
+      const selected = new Set(ids);
+      if (!legacy && snapshots.some(ids => !Array.isArray(ids) || ids.length !== selected.size || new Set(ids).size !== selected.size || ids.some(id => !selected.has(id)))) {
         throw new Error('Antrean ini memerlukan target akun Facebook yang sama untuk semua listing.');
       }
       const available = new Map();
@@ -3529,17 +3951,15 @@
         if (!Array.isArray(members)) throw new Error('Daftar akun Facebook tidak valid.');
         for (const account of members) {
           if (!selected.has(account?.id)) continue;
-          const views = document.querySelectorAll('#' + CSS.escape('wv-' + account.id));
-          const grid = document.getElementById(fbGridId(group.id));
-          if (available.has(account.id) || !fbAllowed(group.id) || account.disabled === true ||
-              account.enabled === false || account.active === false || views.length !== 1 || !grid?.contains(views[0])) {
-            throw new Error('Target akun Facebook tidak unik, tidak aktif, atau belum dibuka di jendela ini.');
+          if (available.has(account.id)) throw new Error(`Target akun Facebook tidak unik: ${account.id}`);
+          if (account.disabled === true || account.enabled === false || account.active === false) {
+            throw new Error(`Target akun Facebook tidak aktif: ${account.id}`);
           }
-          available.set(account.id, account);
+          available.set(account.id, { ...account, groupId: group.id });
         }
       }
       if (available.size !== selected.size) throw new Error('Target akun Facebook tidak tersedia.');
-      return first.map(id => available.get(id));
+      return ids.map(id => available.get(id));
     }
 
     async function postToAllBrowsers() {
@@ -3608,38 +4028,37 @@
         }
       }
 
+      if (currentRun && !currentRun.finished) return;
       const run = { cancelled: false, finished: false };
+      for (const account of activeAccounts) {
+        try { account.owner = marketplaceQueueOwner(account.groupId); } catch (error) { account.owner = null; }
+      }
       currentRun = run;
       setRunUi(true);
 
       const modeLabel = { manual: 'Manual (form)', all: 'Tiap layar memproses semua baris', split: 'Baris dibagi antar layar' }[mode];
       logPhoto('SISTEM', `▶️ Mode: ${modeLabel}. ${activeAccounts.length} layar berjalan serentak`);
       activeAccounts.forEach((acc, i) => logPhoto(acc.name, `Antrean: ${queues[i].length} iklan`));
-      const readyFlags = await Promise.all(activeAccounts.map(account => isAccountLoggedIn(account.id)));
-      const readyNow = activeAccounts.filter((_, index) => readyFlags[index]);
-      activeAccounts.filter(a => !readyNow.includes(a)).forEach(a => {
-        logPhoto(a.name, '⏳ Pending: belum login / belum siap, dicoba terus sampai berjalan');
-        setCardState(a.id, 'pending', 'Pending · menunggu layar siap…');
-      });
 
       const ctx = { run, sp, manualPhotos };
       try {
-        // Layar yang sudah siap dijalankan lebih dulu; layar yang belum login diurutkan terakhir
-        // supaya tidak menahan slot. Hanya N layar berjalan bersamaan, sisanya antre.
-        const order = activeAccounts.map((a, i) => i).sort((a, b) =>
-          (readyNow.includes(activeAccounts[a]) ? 0 : 1) - (readyNow.includes(activeAccounts[b]) ? 0 : 1));
+        const order = activeAccounts.map((_, i) => i).filter(i => queues[i].length > 0);
         const sel = parseInt((document.getElementById('max-parallel') || {}).value, 10);
         const maxPar = sel > 0 ? Math.min(sel, order.length) : order.length;
         if (maxPar < order.length) {
           logPhoto('SISTEM', `⚙️ Hemat beban: ${maxPar} layar berjalan bersamaan, ${order.length - maxPar} layar antre`);
-          order.slice(maxPar).forEach(i => setCardState(activeAccounts[i].id, 'pending', 'Antre · menunggu giliran…'));
         }
         let cursor = 0;
         const worker = async w => {
           await humanWait(w * 500, sp); // selisih awal supaya tidak semua klik di milidetik yang sama
           while (!run.cancelled && cursor < order.length) {
             const i = order[cursor++];
-            await runAccountQueue(activeAccounts[i], queues[i], ctx);
+            const status = await marketplaceQueueRoute(activeAccounts[i], queues[i], ctx);
+            if (status === 'submit-unconfirmed') {
+              logPhoto(activeAccounts[i].name, 'Perlu verifikasi manual · hasil publikasi belum pasti; antrean akun dihentikan.');
+            } else if (status !== 'finished' && status !== 'cancelled') {
+              logPhoto(activeAccounts[i].name, `Target akun Facebook tidak tersedia (${status}); ${queues[i].length} iklan tidak dialihkan.`);
+            }
           }
         };
         await Promise.all(Array.from({ length: maxPar }, (_, w) => worker(w)));
@@ -3648,8 +4067,7 @@
       } finally {
         run.finished = true;
         setRunUi(false);
-        if (run.cancelled) accountList.forEach(a => setCardState(a.id, 'idle'));
-        logPhoto('SISTEM', run.cancelled ? '⏹️ Dihentikan' : '🏁 Semua layar selesai');
+        logPhoto('SISTEM', run.cancelled ? '⏹️ Dihentikan' : '🏁 Antrean selesai diproses');
       }
     }
 

@@ -75,7 +75,7 @@ test('collapsed sidebar keeps nav hit areas constrained and destinations reachab
   const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
   assert.match(css, /#main-sidebar\.sb-collapsed\s*\{[^}]*min-width:\s*64px;[^}]*max-width:\s*64px;[^}]*overflow-x:\s*hidden;/s);
-  assert.match(css, /#main-sidebar\.sb-collapsed #ws-nav button\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
+  assert.match(css, /#main-sidebar\.sb-collapsed #ws-nav button\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*min-height:\s*44px;/s);
   for (const view of ['browser', 'listings', 'media', 'settings']) {
     const button = html.match(new RegExp(`<button id="ws-nav-${view}"[^>]*>`));
     assert.ok(button, `Missing workspace nav button ${view}`);

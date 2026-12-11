@@ -1,7 +1,8 @@
-const { app, BrowserWindow, clipboard, ipcMain, safeStorage } = require('electron');
+const { app, BrowserWindow, clipboard, ipcMain, safeStorage, webContents } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { generateTotp, decodeBase32 } = require('./modules/totp.js');
+const { matchesTrustedFileUrl } = require('./modules/trusted-file-url.cjs');
 
 let mainWindow;
 const MEDIA_STORAGE_DIR = 'media-library';
@@ -157,7 +158,8 @@ function getTotpPaths(accountId, transactionId) {
 function rejectUntrustedTotpSender(event) {
   const expectedUrl = require('node:url').pathToFileURL(path.join(__dirname, 'index.html')).href;
   return !mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents ||
-    event.senderFrame !== mainWindow.webContents.mainFrame || !event.senderFrame || event.senderFrame.url !== expectedUrl;
+    event.senderFrame !== mainWindow.webContents.mainFrame || !event.senderFrame ||
+    !matchesTrustedFileUrl(event.senderFrame.url, expectedUrl);
 }
 
 function unlinkTotp(file) {
@@ -262,15 +264,68 @@ function registerTotpIpc() {
   });
 }
 
+// Upload foto Marketplace lewat Chrome DevTools Protocol.
+// DOM.setFileInputFiles menembus value tracker React/Facebook karena bekerja di level browser,
+// bukan lewat DataTransfer/JS halaman. Dipanggil hanya untuk webview milik jendela pengirim.
+const UPLOAD_IMAGE_EXT = /\.(?:jpe?g|png|webp|gif|bmp)$/i;
+const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+
+function registerMarketplaceUploadIpc() {
+  ipcMain.handle('sm-marketplace:set-file-input-files', async (event, payload) => {
+    let attachedHere = false;
+    let target = null;
+    try {
+      const webContentsId = payload && payload.webContentsId;
+      const files = payload && payload.files;
+      if (!Number.isInteger(webContentsId)) throw new Error('Invalid webContents id.');
+      target = webContents.fromId(webContentsId);
+      if (!target || target.isDestroyed()) throw new Error('Target webContents unavailable.');
+      // Hanya izinkan guest webview yang benar-benar milik jendela pengirim.
+      if (target.hostWebContents !== event.sender) throw new Error('Untrusted upload target.');
+      if (!Array.isArray(files) || files.length === 0 || files.length > 10) throw new Error('Invalid file list.');
+      const validated = files.map(file => {
+        if (typeof file !== 'string' || !path.isAbsolute(file)) throw new Error('Invalid file path.');
+        if (!UPLOAD_IMAGE_EXT.test(file)) throw new Error('Unsupported image file.');
+        const stat = fs.statSync(file);
+        if (!stat.isFile()) throw new Error('Not a regular file.');
+        if (stat.size > UPLOAD_MAX_BYTES) throw new Error('Image file too large.');
+        return file;
+      });
+      const debuggerClient = target.debugger;
+      attachedHere = !debuggerClient.isAttached();
+      if (attachedHere) debuggerClient.attach('1.3');
+      await debuggerClient.sendCommand('DOM.enable');
+      // depth: 1 cukup; DOM.querySelector mencari ke seluruh subtree tanpa perlu snapshot penuh.
+      const doc = await debuggerClient.sendCommand('DOM.getDocument', { depth: 1, pierce: true });
+      if (!doc || !doc.root || !doc.root.nodeId) throw new Error('Document root unavailable.');
+      let nodeId = 0;
+      for (const selector of ['input[type="file"]', 'input[type=file]']) {
+        const match = await debuggerClient.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector });
+        if (match && match.nodeId) { nodeId = match.nodeId; break; }
+      }
+      if (!nodeId) throw new Error('File input not found.');
+      await debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: validated });
+      return { ok: true, count: validated.length };
+    } catch (error) {
+      return { ok: false, error: error && error.message ? error.message : String(error) };
+    } finally {
+      if (attachedHere && target) {
+        try { if (target.debugger.isAttached()) target.debugger.detach(); } catch (_) {}
+      }
+    }
+  });
+}
+
 function createWindow() {
   registerMediaStorageIpc();
   registerTotpIpc();
+  registerMarketplaceUploadIpc();
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
     minWidth: 1000,
     minHeight: 700,
-    title: 'Facebook Lite Multi-Session Automation',
+    title: 'SMM Automation',
     webPreferences: {
       nodeIntegration: true,
       contextIsolation: false,
@@ -311,4 +366,4 @@ if (process.type === 'browser' || require.main === module) {
   });
 }
 
-module.exports = { getMediaStoragePaths, isWithin, collectMediaFiles, validateMediaEntries, readMediaMetadata, registerMediaStorageIpc, registerTotpIpc, setMainWindowForTests: window => { mainWindow = window; } };
+module.exports = { getMediaStoragePaths, isWithin, collectMediaFiles, validateMediaEntries, readMediaMetadata, registerMediaStorageIpc, registerTotpIpc, registerMarketplaceUploadIpc, setMainWindowForTests: window => { mainWindow = window; } };

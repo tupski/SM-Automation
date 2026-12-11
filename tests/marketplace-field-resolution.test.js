@@ -5,7 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-const queueSource = app.slice(app.indexOf('    function marketplaceQueueAccounts('), app.indexOf('      const run = { cancelled: false, finished: false };', app.indexOf('    function marketplaceQueueAccounts('))) + `
+const routingStart = app.indexOf('    function marketplaceQueueView(');
+const queueSource = app.slice(routingStart, app.indexOf('      const run = { cancelled: false, finished: false };', routingStart)) + `
       handoff(activeAccounts, queues);
     }`;
 const loaderStart = app.indexOf('    window.smLoadRowsToMarketplace =');
@@ -35,7 +36,7 @@ async function queueListing(ids, currentIds, laterIds = []) {
   return { alerts, jobs };
 }
 
-test('Marketplace queue rejects explicit empty and cross-group selections', async () => {
+test('Marketplace queue rejects explicit empty snapshots and missing cross-group targets', async () => {
   const empty = await queueListing([], ['current']);
   assert.deepEqual(empty.jobs, []);
   assert.match(empty.alerts[0], /Pilih akun target/);
@@ -49,6 +50,156 @@ test('Marketplace queue excludes accounts added after listing load', async () =>
     alerts: [], jobs: [['selected', '1000']]
   });
 });
+function routingFixture() {
+  const calls = [];
+  const accounts = [{ id: 'a' }];
+  const other = [{ id: 'b' }];
+  const popoutWins = {};
+  const root = {};
+  const child = { opener: root, closed: false };
+  const groups = [{ id: 'g1' }, { id: 'g2' }];
+  const ownerSource = app.slice(routingStart, app.indexOf('    async function postToAllBrowsers()', routingStart))
+    .replace('    async function marketplaceTargetReady(groupId, id, view, run) {',
+      '    async function marketplaceTargetReady(groupId, id, view, run) {\n      if (globalThis.__testQueueOwnerTargetReady) return globalThis.__testQueueOwnerTargetReady(groupId, id, view, run);');
+  let closeOnDispatch = false;
+  let onWait = () => {};
+  const rendered = [];
+  const views = {};
+  for (const [window, groupId, list, id] of [[root, 'g1', accounts, 'a'], [child, 'g2', other, 'b']]) {
+    const makeView = () => ({
+      isConnected: true, __domReady: true, partition: 'persist:fb_session_static_' + id,
+      url: 'https://m.facebook.com/marketplace/', getURL() { return this.url; },
+      getAttribute() { return this.partition; }
+    });
+    views[id] = makeView();
+    const context = vm.createContext({
+      window, POPOUT: window === child ? 'facebook' : '', POPOUT_GID: window === child ? groupId : '', popoutWins: window === root ? popoutWins : {},
+      FB_GROUPS: groups, FB_ACTIVE: groupId, accountList: list, currentRun: null,
+      fbAllowed: group => group === groupId, fbGridId: group => group, fbAccKey: group => group,
+      localStorage: { getItem: group => JSON.stringify(group === 'g1' ? accounts : other) },
+      CSS: { escape: value => value }, document: {
+        querySelectorAll: selector => selector === '#wv-' + id && views[id] ? [views[id]] : [],
+        getElementById: group => group === groupId ? { contains: el => el === views[id] } : null
+      }, setInterval, clearInterval, URL,
+      sleep: async () => onWait(views[id]),
+      __testQueueOwnerTargetReady: async (group, targetId, view, run) => {
+        if (run.cancelled) return 'cancelled';
+        if (window.closed) return 'window-unavailable';
+        if (!view.isConnected || !views[targetId]) return 'view-unavailable';
+        if (!view.__domReady) {
+          await sleep();
+          view.__domReady = true;
+        }
+        return 'ready';
+      },
+      checkAccountReady: async () => 'ready',
+      renderGridCard(account, group, options) {
+        assert.equal(account.id, id);
+        assert.equal(group, groupId);
+        assert.equal(options.queueTarget, true);
+        rendered.push(id);
+        views[id] = makeView();
+        views[id].__domReady = false;
+      },
+      fbPlaceGrids() {},
+      setRunUi: on => calls.push([groupId, on]),
+      runAccountQueue: async (account, queue, ctx, selectedView) => {
+        assert.equal(selectedView, views[id]);
+        calls.push([groupId, account.id, queue[0]?.data?.title, selectedView.partition]);
+        if (closeOnDispatch) {
+          window.closed = true;
+          await new Promise(() => {});
+        }
+      }
+    });
+    vm.runInContext(ownerSource + '\nObject.assign(window, { marketplaceQueueOwner, marketplaceQueueDispatch, marketplaceQueueRoute, marketplaceQueueAccounts });', context);
+  }
+  popoutWins['facebook:g2'] = child;
+  const select = ids => root.marketplaceQueueAccounts(accounts, [{ facebookTargetAccountIds: ids }]);
+  const send = (account, origin = root, run = { cancelled: false }) => origin.marketplaceQueueRoute({ ...account, owner: origin.marketplaceQueueOwner(account.groupId) }, [{ rowIndex: 0, data: { title: 'Synthetic', price: '100' } }], { run });
+  return { calls, accounts, other, select, send, child, views, rendered,
+    onWait(callback) { onWait = callback; }, closeDuringDispatch() { closeOnDispatch = true; } };
+}
+
+test('Marketplace queue dispatches only snapshot targets through owning windows and partitions', async () => {
+  const fixture = routingFixture();
+  const selected = fixture.select(['a', 'b']);
+  fixture.other.push({ id: 'later' });
+  assert.equal(await fixture.send(selected[0], fixture.child), 'finished');
+  assert.equal(await fixture.send(selected[1]), 'finished');
+  assert.deepEqual(fixture.calls, [
+    ['g1', true], ['g1', 'a', 'Synthetic', 'persist:fb_session_static_a'], ['g1', false],
+    ['g2', true], ['g2', 'b', 'Synthetic', 'persist:fb_session_static_b'], ['g2', false]
+  ]);
+});
+
+test('Marketplace queue loads one unloaded cross-group view and shares concurrent dispatch', async () => {
+  const fixture = routingFixture();
+  const [selected] = fixture.select(['b']);
+  delete fixture.views.b;
+  let ready;
+  fixture.onWait(view => new Promise(resolve => {
+    ready = () => { view.__domReady = true; resolve(); };
+  }));
+  const run = { cancelled: false };
+  const first = fixture.send(selected, undefined, run);
+  const duplicate = fixture.send(selected, undefined, run);
+  assert.equal(await fixture.send(selected), 'owner-busy');
+  assert.deepEqual(fixture.rendered, ['b']);
+  assert.deepEqual(fixture.calls, [['g2', true]]);
+  ready();
+  assert.deepEqual(await Promise.all([first, duplicate]), ['finished', 'finished']);
+  assert.deepEqual(fixture.calls, [
+    ['g2', true], ['g2', 'b', 'Synthetic', 'persist:fb_session_static_b'], ['g2', false]
+  ]);
+});
+
+test('Marketplace queue reports login and detached views before job handoff', async () => {
+  const fixture = routingFixture();
+  const [selected] = fixture.select(['b']);
+  delete fixture.views.b;
+  fixture.onWait(view => {
+    view.__domReady = true;
+    view.url = 'https://m.facebook.com/checkpoint/';
+  });
+  assert.equal(await fixture.send(selected), 'login-required');
+  fixture.views.b.__domReady = false;
+  fixture.onWait(view => { view.isConnected = false; });
+  assert.equal(await fixture.send(selected), 'view-unavailable');
+  assert.deepEqual(fixture.calls, [['g2', true], ['g2', false], ['g2', true], ['g2', false]]);
+});
+
+test('Marketplace queue reports disabled, ambiguous, mismatched partition, and closed owners', async () => {
+  const fixture = routingFixture();
+  const [selected] = fixture.select(['b']);
+  fixture.other[0].disabled = true;
+  assert.throws(() => fixture.select(['b']), /tidak aktif/);
+  assert.equal(await fixture.send(selected), 'account-unavailable');
+  fixture.other[0].disabled = false;
+  fixture.accounts.push({ id: 'b' });
+  assert.throws(() => fixture.select(['b']), /tidak unik/);
+  fixture.accounts.pop();
+  fixture.views.b.partition = 'persist:fb_session_static_a';
+  assert.equal(await fixture.send(selected), 'view-unavailable');
+  fixture.child.closed = true;
+  assert.equal(await fixture.send(selected), 'window-unavailable');
+  assert.deepEqual(fixture.calls, []);
+});
+
+test('Marketplace queue finishes waiting when an owner closes during dispatch', async () => {
+  const fixture = routingFixture();
+  fixture.closeDuringDispatch();
+  assert.equal(await fixture.send(fixture.select(['b'])[0]), 'window-unavailable');
+});
+
+test('create-route listing field wait is bounded and reports unavailable controls', () => {
+  assert.ok(app.includes("Date.now() - window.__listingFieldsWaitAt < 30000"));
+  assert.ok(app.includes("return 'LISTING_FIELDS_UNAVAILABLE'"));
+  assert.ok(app.includes("window.__listingFieldsWaitAt = 0; sessionStorage.removeItem('__smLocDone')"));
+  assert.ok(app.includes("if (status === 'LISTING_FIELDS_UNAVAILABLE')"));
+  assert.ok(app.includes("result = 'GAGAL: kolom listing tidak tersedia'"));
+});
+
 const source = app.match(/function findFormFields\(\) \{[\s\S]*?\n            \}/)[0];
 const generated = vm.runInNewContext('`' + source + '`');
 const form = {};
@@ -65,6 +216,16 @@ function resolve(controls, labels = {}) {
   });
 }
 
+test('form fields without a form owner remain a single valid scope', () => {
+  const title = control({ name: 'title', form: null });
+  const price = control({ name: 'price', form: null });
+  const desc = control({ tagName: 'TEXTAREA', name: 'description', form: null });
+  const fields = resolve([title, price, desc]);
+  assert.deepEqual({ title: fields.titleEl === title, price: fields.priceEl === price,
+    desc: fields.descEl === desc, ambiguous: fields.ambiguous },
+  { title: true, price: true, desc: true, ambiguous: false });
+});
+
 test('identifiers win over localized placeholders; mapped target receives only its own value', () => {
   const title = control({ name: 'title', placeholder: '未知' });
   const price = control({ id: 'price', type: 'number' });
@@ -80,7 +241,9 @@ test('identifiers win over localized placeholders; mapped target receives only i
 test('Indonesian, English and Spanish exact labels resolve independently of order', () => {
   for (const [titleText, priceText, descText] of [
     ['Apa yang   Anda jual', 'Harga', 'Keterangan'],
+    ['Apa yang Anda jual?', 'Harga (Rp)', 'Keterangan'],
     ['What are you selling', 'Price', 'Description'],
+    ['What are you selling?', 'Price (IDR)', 'Description'],
     ['Título', 'Precio', 'Descripción']
   ]) {
     const title = control({ labels: [{ textContent: titleText }] });
@@ -92,6 +255,22 @@ test('Indonesian, English and Spanish exact labels resolve independently of orde
     assert.equal(fields.descEl, desc);
     assert.equal(fields.ambiguous, false);
   }
+});
+
+test('Facebook Lite sibling wrapper labels resolve when label/aria-label are absent', () => {
+  const wrap = (labelText, el) => {
+    const parent = { children: [{ textContent: labelText }, el], textContent: labelText };
+    el.parentElement = parent;
+    return el;
+  };
+  const title = wrap('Apa yang Anda jual?', control());
+  const price = wrap('Harga (Rp)', control());
+  const desc = wrap('Keterangan', control({ tagName: 'TEXTAREA' }));
+  const fields = resolve([desc, price, title]);
+  assert.equal(fields.titleEl, title);
+  assert.equal(fields.priceEl, price);
+  assert.equal(fields.descEl, desc);
+  assert.equal(fields.ambiguous, false);
 });
 
 test('duplicate candidates, overlapping identities and mixed forms are rejected', () => {

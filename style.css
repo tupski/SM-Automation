@@ -163,6 +163,8 @@
       transition: width 0.18s ease, padding 0.18s ease;
     }
     #main-sidebar.sb-collapsed {
+      box-sizing: border-box;
+      flex-basis: 64px;
       width: 64px !important;
       min-width: 64px;
       max-width: 64px;
@@ -182,7 +184,8 @@
       display: none !important;
     }
     #main-sidebar.sb-collapsed #ws-nav button {
-      min-width: 44px;
+      width: 100%;
+      min-width: 0;
       min-height: 44px;
       justify-content: center;
       padding-left: 0;
@@ -194,6 +197,7 @@
     }
 
     button, a[href], summary, select, input[type="checkbox"], input[type="radio"], label[for] { cursor: pointer; }
+    #main-sidebar { flex: 0 0 320px; }
     button:disabled, select:disabled, input:disabled { cursor: not-allowed; }
     :focus-visible { outline: 2px solid #fbbf24; outline-offset: 2px; }
     @media (max-width: 760px) {

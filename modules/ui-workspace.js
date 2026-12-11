@@ -70,6 +70,8 @@
       const chev = document.getElementById('sb-sec-chev-' + key);
       const open = !!sbSections[key];
       if (body) body.classList.toggle('hidden', !open);
+      const trigger = body && body.parentElement && body.parentElement.querySelector('button');
+      if (trigger) trigger.setAttribute('aria-expanded', String(open));
       if (chev) chev.style.transform = open ? 'rotate(0deg)' : 'rotate(-90deg)';
     });
   }
@@ -78,12 +80,18 @@
     sbCollapsed = !sbCollapsed;
     lsSet(SB_COLLAPSED_KEY, sbCollapsed ? '1' : '0');
     applySidebarState();
+    const collapseButton = document.getElementById('sb-collapse-btn');
+    if (collapseButton) {
+      collapseButton.setAttribute('aria-expanded', String(!sbCollapsed));
+      collapseButton.setAttribute('aria-label', sbCollapsed ? 'Buka sidebar' : 'Lipat sidebar');
+    }
     setTimeout(() => {
       try { if (typeof pfFitAll === 'function' && typeof currentPlatform !== 'undefined') pfFitAll(currentPlatform); } catch (e) {}
     }, 120);
   }
 
   function toggleSidebarSection(key) {
+    if (!Object.prototype.hasOwnProperty.call(sbSections, key)) return;
     if (sbCollapsed) {
       sbCollapsed = false;
       lsSet(SB_COLLAPSED_KEY, '0');
@@ -91,6 +99,9 @@
     sbSections[key] = !sbSections[key];
     lsSet(SB_SECTIONS_KEY, JSON.stringify(sbSections));
     applySidebarState();
+    const body = document.getElementById('sb-sec-body-' + key);
+    const trigger = body && body.parentElement && body.parentElement.querySelector('button');
+    if (trigger) trigger.setAttribute('aria-expanded', String(!!sbSections[key]));
   }
 
   function setWorkspaceView(view) {
@@ -1569,6 +1580,11 @@
   function init() {
     loadPrefs();
     applySidebarState();
+    const collapseButton = document.getElementById('sb-collapse-btn');
+    if (collapseButton) {
+      collapseButton.setAttribute('aria-expanded', String(!sbCollapsed));
+      collapseButton.setAttribute('aria-label', sbCollapsed ? 'Buka sidebar' : 'Lipat sidebar');
+    }
     updateNavBadges();
     const savedView = lsGet(VIEW_KEY, 'browser');
     if (savedView && savedView !== 'browser' && !(typeof POPOUT !== 'undefined' && POPOUT)) {

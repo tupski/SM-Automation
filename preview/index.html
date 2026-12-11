@@ -3,19 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/preview.css">
+  <script src="/preview.js" defer></script>
   <title>Marketplace listings · SM Automation preview</title>
 </head>
 <body>
   <header>SM Automation <strong>Synthetic preview</strong></header>
   <main>
     <h1>Marketplace listings</h1>
-    <p>Two fictional listings. Read-only: no real accounts, imports, edits, queue, or publishing.</p>
-    <section aria-label="Sample listings">
-      <article><p>Furniture</p><h2>Oak writing desk</h2><p>Rp750.000 · Bandung</p><p>Compact desk with two drawers.</p><p><strong>Draft example</strong></p></article>
-      <article><p>Home goods</p><h2>Ceramic table lamp</h2><p>Rp180.000 · Jakarta</p><p>Matte white shade and ceramic base.</p><p><strong>Ready example</strong></p></article>
-    </section>
+    <p>Edit fictional listings. Changes and photos stay in this tab and reset on reload.</p>
+    <noscript><p>Enable JavaScript to view and edit the samples.</p></noscript>
+    <p id="status" role="status"></p>
+    <section id="listings" aria-label="Sample listings"></section>
+    <form id="editor" method="post" aria-labelledby="editor-heading" autocomplete="off" hidden>
+      <h2 id="editor-heading">Edit listing</h2>
+      <label for="title">Title (required)</label>
+      <input id="title" name="title" required maxlength="120" pattern=".*\S.*">
+      <label for="description">Description</label>
+      <textarea id="description" name="description" rows="4" maxlength="2000"></textarea>
+      <label for="price">Price in IDR (required)</label>
+      <input id="price" name="price" type="number" required min="0" max="999999999999" step="1">
+      <label for="location">Location (required)</label>
+      <input id="location" name="location" required maxlength="120" pattern=".*\S.*">
+      <label for="profile">Profile</label>
+      <select id="profile" name="profile"><option>Sample studio</option><option>Sample independent agent</option></select>
+      <label for="account">Account target</label>
+      <select id="account" name="account"><option>Facebook · Demo account A</option><option>Facebook · Demo account B</option></select>
+      <label for="photos">Photos</label>
+      <input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple aria-describedby="photos-help">
+      <p id="photos-help">Choose up to 6 JPEG, PNG or WebP images, up to 10 MB each. Selection replaces current photos.</p>
+      <p id="photo-error" role="alert"></p>
+      <ul id="draft-photos" class="photos" aria-label="Draft photos"></ul>
+      <button id="clear-photos" type="button">Clear photos</button>
+      <div class="actions">
+        <button type="submit">Save</button>
+        <button id="cancel" type="button">Cancel</button>
+      </div>
+    </form>
   </main>
 </body>
 </html>
