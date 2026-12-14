@@ -58,9 +58,9 @@ function routingFixture() {
   const root = {};
   const child = { opener: root, closed: false };
   const groups = [{ id: 'g1' }, { id: 'g2' }];
-  const ownerSource = app.slice(routingStart, app.indexOf('    async function postToAllBrowsers()', routingStart))
-    .replace('    async function marketplaceTargetReady(groupId, id, view, run) {',
-      '    async function marketplaceTargetReady(groupId, id, view, run) {\n      if (globalThis.__testQueueOwnerTargetReady) return globalThis.__testQueueOwnerTargetReady(groupId, id, view, run);');
+  // Kesiapan target mengikuti logika asli marketplaceTargetReady; popout
+  // mengekspos marketplaceQueueView sebagai global window seperti app.js.
+  const ownerSource = app.slice(routingStart, app.indexOf('    async function postToAllBrowsers()', routingStart));
   let closeOnDispatch = false;
   let onWait = () => {};
   const rendered = [];
@@ -82,16 +82,6 @@ function routingFixture() {
         getElementById: group => group === groupId ? { contains: el => el === views[id] } : null
       }, setInterval, clearInterval, URL,
       sleep: async () => onWait(views[id]),
-      __testQueueOwnerTargetReady: async (group, targetId, view, run) => {
-        if (run.cancelled) return 'cancelled';
-        if (window.closed) return 'window-unavailable';
-        if (!view.isConnected || !views[targetId]) return 'view-unavailable';
-        if (!view.__domReady) {
-          await sleep();
-          view.__domReady = true;
-        }
-        return 'ready';
-      },
       checkAccountReady: async () => 'ready',
       renderGridCard(account, group, options) {
         assert.equal(account.id, id);
@@ -112,7 +102,7 @@ function routingFixture() {
         }
       }
     });
-    vm.runInContext(ownerSource + '\nObject.assign(window, { marketplaceQueueOwner, marketplaceQueueDispatch, marketplaceQueueRoute, marketplaceQueueAccounts });', context);
+    vm.runInContext(ownerSource + '\nObject.assign(window, { marketplaceQueueOwner, marketplaceQueueView, marketplaceQueueDispatch, marketplaceQueueRoute, marketplaceQueueAccounts });', context);
   }
   popoutWins['facebook:g2'] = child;
   const select = ids => root.marketplaceQueueAccounts(accounts, [{ facebookTargetAccountIds: ids }]);

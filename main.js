@@ -273,6 +273,7 @@ const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 function registerMarketplaceUploadIpc() {
   ipcMain.handle('sm-marketplace:set-file-input-files', async (event, payload) => {
     let attachedHere = false;
+    let dispatched = false;
     let target = null;
     try {
       const webContentsId = payload && payload.webContentsId;
@@ -298,16 +299,16 @@ function registerMarketplaceUploadIpc() {
       // depth: 1 cukup; DOM.querySelector mencari ke seluruh subtree tanpa perlu snapshot penuh.
       const doc = await debuggerClient.sendCommand('DOM.getDocument', { depth: 1, pierce: true });
       if (!doc || !doc.root || !doc.root.nodeId) throw new Error('Document root unavailable.');
-      let nodeId = 0;
-      for (const selector of ['input[type="file"]', 'input[type=file]']) {
-        const match = await debuggerClient.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector });
-        if (match && match.nodeId) { nodeId = match.nodeId; break; }
-      }
-      if (!nodeId) throw new Error('File input not found.');
-      await debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId, files: validated });
+      const marked = await debuggerClient.sendCommand('DOM.querySelectorAll', {
+        nodeId: doc.root.nodeId, selector: 'input[type="file"][data-sm-photo-target="1"]'
+      });
+      const ids = marked && Array.isArray(marked.nodeIds) ? marked.nodeIds : [];
+      if (ids.length !== 1 || !ids[0]) throw new Error('Expected exactly one proven photo input.');
+      dispatched = true;
+      await debuggerClient.sendCommand('DOM.setFileInputFiles', { nodeId: ids[0], files: validated });
       return { ok: true, count: validated.length };
     } catch (error) {
-      return { ok: false, error: error && error.message ? error.message : String(error) };
+      return { ok: false, dispatched, error: error && error.message ? error.message : String(error) };
     } finally {
       if (attachedHere && target) {
         try { if (target.debugger.isAttached()) target.debugger.detach(); } catch (_) {}

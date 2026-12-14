@@ -21,7 +21,7 @@ if (!process.versions.electron) {
   try {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const result = spawnSync(executable, [__filename, profile], { env, encoding: 'utf8', timeout: 105000 });
+    const result = spawnSync(executable, [__filename, ...process.argv.slice(2), profile], { env, encoding: 'utf8', timeout: 105000 });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);
     const reportPath = path.join(profile, 'result.txt');
@@ -44,7 +44,7 @@ function createPage(id) {
     window.fixtureReady = false;
     setTimeout(() => {
       document.querySelector('main').innerHTML = '<form>' +
-        '<button id="add-photo" type="button">Tambahkan foto</button><input type="file" accept="image/png" hidden>' +
+        '<fieldset aria-label="Foto"><button id="add-photo" aria-controls="photo-file" type="button">Tambahkan foto</button><input id="photo-file" type="file" accept="image/png" hidden></fieldset>' +
         '<label>Judul <input id="title"></label><br><label>Harga <input id="price"></label><br>' +
         '<label>Kategori <select id="category"><option value="">Pilih</option><option value="rent">Rental</option></select></label><br>' +
         '<div>Lokasi</div><button id="place" type="button">Jakarta</button>' +
@@ -193,7 +193,9 @@ async function runElectron() {
     assert.ok(main, 'Production window never opened');
     trace('PHASE main-ready');
     main.webContents.setWindowOpenHandler(() => ({ action: 'allow' }));
-    const job = { rowIndex: 0, data: { title: 'R43 Fixture', price: '12345', desc: 'Line one\nLine two', categoryTarget: 'Rental', location: 'Bandung' } };
+    let windows = [];
+    let fixtureResult = [];
+    if (!process.argv.includes('--r44-only')) {
     const childCreated = new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Child window creation timed out')), 8000);
       main.webContents.once('did-create-window', child => { clearTimeout(timeout); resolve(child); });
@@ -207,9 +209,9 @@ async function runElectron() {
     }
     assert.equal(await child.webContents.executeJavaScript("marketplaceQueueOwner('g2') === window"), true);
     assert.equal(await child.webContents.executeJavaScript("marketplaceQueueOwner('g1') === window.opener"), true);
-    const windows = BrowserWindow.getAllWindows().map(window => window.id);
+    windows = BrowserWindow.getAllWindows().map(window => window.id);
     assert.equal(windows.length, 2);
-    const fixtureResult = await main.webContents.executeJavaScript(`(() => {
+    fixtureResult = await main.webContents.executeJavaScript(`(() => {
       const groups = ['g1', 'g2'];
       const owners = groups.map(group => marketplaceQueueOwner(group));
       accountList = [{ id: ${serializeForScript(ids[0])}, name: 'A' }];
@@ -219,6 +221,49 @@ async function runElectron() {
       return owners.map(owner => ({ owner: owner === window ? 'main' : 'child', hasView: !!owner.marketplaceQueueView }));
     })()`);
     trace(`FIXTURE ${JSON.stringify(fixtureResult)}`);
-    finish(null, { windows, fixtureResult, visits: Object.fromEntries(visits) });
+    }
+    const uploaded = await Promise.all([main, main].map(async (owner, index) => {
+      const name = `r44-${index}.png`;
+      const file = path.join(profile, name);
+      const bytes = Buffer.alloc(44, index + 1);
+      fs.writeFileSync(file, bytes);
+      const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=';
+      const html = `<fieldset aria-label="Foto"><button aria-controls="photo">Tambahkan foto</button><input id="photo" type="file" accept="image/*"><div></div></fieldset><script>
+        const input = document.querySelector('input');
+        const image = () => Object.assign(document.createElement('img'), {src: ${JSON.stringify(png)}});
+        input.addEventListener('change', () => {
+          document.body.append(image());
+          setTimeout(() => document.querySelector('fieldset div').append(image()), 900);
+        });</script>`;
+      return owner.webContents.executeJavaScript(`(async () => {
+        const guest = document.createElement('webview');
+        guest.style.cssText = 'position:fixed;inset:0;width:400px;height:240px;z-index:999999';
+        const ready = new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error('R44 guest load timed out')), 5000);
+          guest.addEventListener('did-finish-load', () => { clearTimeout(timeout); resolve(); }, { once: true });
+        });
+        guest.src = ${serializeForScript('data:text/html;charset=utf-8,' + encodeURIComponent(html))};
+        document.body.append(guest);
+        try {
+          await ready;
+          if (!await startMarketplacePhotoUpload(guest, ${serializeForScript([{ name, path: file }])})) throw new Error('R44 upload did not start');
+          const probe = '(() => { const photoPreviewSnapshot = ' + photoPreviewSnapshot.toString() + '; return (' + marketplacePhotoStatus.toString() + ')(window.__marketplacePhoto, Date.now()); })()';
+          for (let i = 0; i < 60; i++) {
+            const status = await safeExec(guest, probe, 500);
+            if (status === 'PHOTO_VERIFIED') {
+              const got = await safeExec(guest, '(() => { const f = document.querySelector("input").files[0]; return JSON.stringify([f && f.name, f && f.size]); })()', 8000);
+              if (!got) throw new Error('R44 files read failed');
+              return JSON.parse(got);
+            }
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+          throw new Error('R44 photo preview did not verify');
+        } finally {
+          guest.remove();
+        }
+      })()`);
+    }));
+    assert.deepEqual(uploaded, [['r44-0.png', 44], ['r44-1.png', 44]]);
+    finish(null, { windows, fixtureResult, uploaded, visits: Object.fromEntries(visits) });
   }).catch(finish);
 }

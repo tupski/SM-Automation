@@ -503,7 +503,7 @@
           try { if (!nm.fs.statSync(item.path).isFile()) continue; } catch (e) { continue; }
           files.push(item.path);
         }
-        if (!files.length) return null;
+        if (files.length !== photos.length || files.length > 10) return null;
         const webContentsId = wv.getWebContentsId();
         if (!Number.isInteger(webContentsId)) return null;
         const res = await withTimeout(window.smMarketplace.setFileInputFiles(webContentsId, files.slice(0, 10)), 30000, { ok: false, error: 'TIMEOUT' });
@@ -511,25 +511,6 @@
       } catch (e) {
         return { ok: false, error: e && e.message ? e.message : String(e) };
       }
-    }
-
-    // Tunggu pratinjau foto NYATA (elemen img blob/data atau bertambahnya jumlah gambar) sebelum lanjut.
-    // Bukan sekadar input.files terisi: React baru dianggap berhasil bila thumbnail ter-render.
-    async function waitForPhotoPreview(wv, timeoutMs) {
-      const deadline = Date.now() + (timeoutMs || 20000);
-      const probe = `(function(){ try {
-        var base = window.__imgBase || 0;
-        var srcs = Array.from(document.querySelectorAll('img')).map(function(i){ return i.currentSrc || i.src || ''; });
-        var blobImgs = srcs.filter(function(s){ return s.indexOf('blob:') === 0 || s.indexOf('data:image') === 0; }).length;
-        var styled = document.querySelectorAll('[style*="blob:"],[style*="data:image"]').length;
-        return document.images.length > base || blobImgs > 0 || styled > 0;
-      } catch (e) { return false; } })()`;
-      while (Date.now() < deadline) {
-        const ok = await safeExec(wv, probe, 5000);
-        if (ok === true) return true;
-        await sleep(700);
-      }
-      return false;
     }
 
     const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -1884,7 +1865,10 @@
       if (kind === 'addphoto') selector += ', label';
       if (['preview', 'categoryPage', 'morePlaces'].includes(kind)) selector = 'h1, h2, [role="heading"], header';
       if (kind === 'locationSearch') selector = 'input[type="text"], input[type="search"], input:not([type])';
-      const findMatches = sel => {
+      // Pass lebar (div/span/label) untuk tombol foto menerima label yang MENGANDUNG
+      // frasa (perilaku lama, backup/index.html:1904); pass utama tetap persis agar
+      // tombol tidak terkait ("... settings") tidak diracik (uji R-43/R-45).
+      const findMatches = (sel, substring) => {
         const list = Array.from(root.querySelectorAll(sel)).filter(el => {
           if (el.matches(':disabled') || el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]')) return false;
           if (kind === 'locationSearch' && el.readOnly) return false;
@@ -1902,13 +1886,18 @@
               ? n.replace(/\s*\(?\d+\s*\/\s*\d+\)?\s*$/g, '').trim()
               : n;
           };
-          return [linked, el.getAttribute('aria-label'), text].some(value => allowed.includes(cleanVal(value)));
+          const phrases = substring && (kind === 'addphoto' || kind === 'unggah') ? allowed : [];
+          return [linked, el.getAttribute('aria-label'), text].some(value => {
+            const clean = cleanVal(value);
+            if (allowed.includes(clean)) return true;
+            return phrases.some(phrase => clean.includes(phrase));
+          });
         });
         return list.filter(el => !list.some(other => other !== el && el.contains(other)));
       };
       let unique = findMatches(selector);
       if (!unique.length && (kind === 'addphoto' || kind === 'unggah')) {
-        unique = findMatches('div, span, label');
+        unique = findMatches('div, span, label', true);
       }
       return { el: unique.length === 1 ? unique[0] : null, ambiguous: unique.length > 1 };
     }
@@ -2022,160 +2011,746 @@
       }
     }
 
-    function buildPhotoInjectScript(photos) {
-      return `
-        (function() {
-          try {
-            var photos = ${JSON.stringify(photos)};
-            var files = photos.map(function(p) {
-              var bs = atob(p.data.split(',')[1]);
-              var ab = new Uint8Array(bs.length);
-              for (var i = 0; i < bs.length; i++) ab[i] = bs.charCodeAt(i);
-              return new File([ab], p.name, { type: p.type });
-            });
-
-            window.__photoAttempts = (window.__photoAttempts || 0) + 1;
-            var attempt = window.__photoAttempts;
-            window.__imgBase = document.images.length;
-            var info = [];
-
-            const resolve = ${marketplaceControl.toString()};
-            const upload = resolve('unggah');
-            const add = resolve('addphoto');
-            var addEl = upload.el || add.el;
-
-            function fileInputsNear(el) {
-              var res = [];
-              var lab = el.closest('label');
-              if (lab && lab.control && lab.control.type === 'file') res.push(lab.control);
-              var p = el;
-              for (var i = 0; i < 6 && p; i++, p = p.parentElement) {
-                p.querySelectorAll('input[type="file"]').forEach(function(x) { if (res.indexOf(x) < 0) res.push(x); });
-                if (res.length) break;
-              }
-              return res;
+    function resolvePhotoTarget(resolve, doc, report, count) {
+      const c = count === undefined ? 1 : count;
+      // R-45.4 fix 2 (divergensi resolver/probe): kriteria kegunaan identik
+      // usablePhotoInput, ditulis self-contained karena fungsi ini disuntikkan
+      // berdiri sendiri ke skrip halaman dan harness tes.
+      const usableLike = input => {
+        if (input.type !== 'file' || input.matches(':disabled') || (!input.multiple && c > 1)) return false;
+        const acc = String(input.accept || '').trim();
+        return !acc || acc.split(',').some(v => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(v.trim()));
+      };
+      const summarize = input => ({ multiple: !!input.multiple, disabled: !!input.disabled, accept: String(input.accept || '').slice(0, 32), filesLen: input.files ? input.files.length : -1 });
+      const upload = resolve('unggah');
+      const add = upload.el ? null : resolve('addphoto');
+      if (upload.ambiguous || add?.ambiguous) {
+        if (report) report.stage = 'ambiguous';
+        return null;
+      }
+      const control = upload.el || add?.el;
+      if (!control) {
+        if (report) report.stage = 'control';
+        return null;
+      }
+      // Area: pembungkus ketat bila ada; bila tidak, lingkup form/dialog tempat
+      // kontrol berada (struktur dialog Facebook asli tidak memakai fieldset/group).
+      let area = control.closest('[data-marketplace-photo-area], fieldset, [role="group"]');
+      let scopedByDialog = false;
+      if (!area) {
+        area = control.closest('[role="dialog"], form') || control.parentElement;
+        scopedByDialog = true;
+        if (report) report.stage = 'area-relaxed';
+      } else if (report) report.stage = 'none';
+      if (!area) return null;
+      if (!scopedByDialog && !area.hasAttribute('data-marketplace-photo-area')) {
+        const label = area.getAttribute('aria-label') || area.querySelector(':scope > legend')?.textContent || '';
+        if (!/^(?:foto|photos?|tambahkan foto|unggah foto|add photos?|upload photos?)$/i.test(label.trim())) {
+          if (report) report.stage = 'label';
+          return null;
+        }
+      }
+      const label = control.closest('label');
+      const inputs = new Set();
+      if (label?.control?.type === 'file') inputs.add(label.control);
+      if (control.type === 'file') inputs.add(control);
+      control.querySelectorAll('input[type="file"]').forEach(input => inputs.add(input));
+      for (const id of (control.getAttribute('aria-controls') || '').split(/\s+/)) {
+        const input = id && doc.getElementById(id);
+        if (input?.type === 'file') inputs.add(input);
+      }
+      // Jalur warisan: bila tidak ada input di subtree kontrol, telusuri 6 tingkat
+      // leluhur (backup/index.html:1910-1920) dan kumpulkan input di tiap tingkat.
+      if (!inputs.size) {
+        let parent = control.parentElement;
+        for (let depth = 0; depth < 6 && parent; depth++, parent = parent.parentElement) {
+          if (parent.querySelectorAll) parent.querySelectorAll('input[type="file"]').forEach(input => inputs.add(input));
+          if (inputs.size) break;
+        }
+      }
+      // R-45.3-T2 (akar masalah `photo-input-not-found`): Facebook memasang input
+      // berkas komposer di tingkat HALAMAN (portal) — di luar [role=dialog] dan di
+      // luar cakupan kontrol. Jalur sempit di atas melihat 0 padahal census 1.
+      // Kaitan portal HANYA bila area longgar (dialog/form fallback) dan kandidat
+      // memenuhi kriteria ketat berikut (allowlist konteks yang didiskualifikasikan):
+      //  - type=file, terhubung, tidak disabled;
+      //  - accept kosong atau cocok gambar (image/* / .jpg/.png/.webp/.gif/.bmp) —
+      //    accept non-gambar (mis. PDF) didiskualifikasikan;
+      //  - id/name TIDAK menyerupai avatar/profil/cover (uploader tidak relevan);
+      //  - bila input berada dalam <form> yang TIDAK memuat kontrol: form tidak
+      //    berisi input password dan id/namanya tidak menyerupai login/cari
+      //    (form login/penelusuran didiskualifikasikan);
+      //  - bila input berada dalam [role=dialog] lain yang tidak memuat kontrol
+      //    (atau kontrol tidak ber-dialog), diskualifikasi.
+      // Tidak pernah memilih input hanya karena satu-satunya di halaman: bila >1
+      // kandidat lolos, semua dimasukkan → ambigu (fail-close), bukan pilihan diam-diam.
+      let viaPortal = false;
+      if (!inputs.size && scopedByDialog) {
+        const controlDialog = control.closest ? control.closest('[role="dialog"]') : null;
+        const plausible = [];
+        const census = doc && doc.querySelectorAll ? Array.from(doc.querySelectorAll('input[type="file"]')) : [];
+        for (const input of census) {
+          if (inputs.has(input)) continue;
+          if (input.type !== 'file' || !input.isConnected || input.matches(':disabled')) continue;
+          const accept = String(input.accept || '').trim();
+          if (accept && !accept.split(',').some(value => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(value.trim()))) continue;
+          const ident = `${input.id || ''} ${input.name || ''}`;
+          if (/avatar|profil|profile|cover|sampul/i.test(ident)) continue;
+          const form = input.closest ? input.closest('form') : null;
+          if (form && !control.contains(form) && !form.contains(control) &&
+              ((form.querySelector && form.querySelector('input[type="password"]')) ||
+               /login|masuk|search|cari/i.test(`${form.id || ''} ${form.name || ''}`))) continue;
+          const dialog = input.closest ? input.closest('[role="dialog"]') : null;
+          if (dialog && (!controlDialog || dialog !== controlDialog && !controlDialog.contains(dialog))) continue;
+          plausible.push(input);
+        }
+        if (plausible.length) {
+          // R-45.4 fix 2: kandidat portal memakai kriteria kegunaan yang sama
+          // dengan probe/persiapan — tolak input !multiple saat jumlah foto > 1
+          // dan input yang sudah berisi berkas. Fail-close ambigu untuk >1
+          // kandidat absah TETAP UTUH; bila SATU-SATUNYA kandidat terdiskualifikasi
+          // karena kegunaan (bukan karena tidak ada kandidat), laporkan alasan
+          // khusus 'photo-input-not-usable' — jangan ubah diam-diam menjadi 0.
+          const kept = plausible.filter(input => !(input.files && input.files.length) && usableLike(input));
+          if (!kept.length) {
+            if (report) {
+              report.reason = 'photo-input-not-usable';
+              report.fail = { where: 'resolve-portal-candidates', count: c, candidates: plausible.map(summarize) };
             }
-
-            var allInputs = Array.from(document.querySelectorAll('input[type="file"]'));
-            var near = addEl ? fileInputsNear(addEl) : [];
-            function imgOk(i) {
-              var a = (i.getAttribute('accept') || '').toLowerCase();
-              return !a || a.indexOf('image') > -1;
-            }
-            var targets = (near.length ? near : allInputs).filter(i => imgOk(i) && !i.matches(':disabled'));
-            var multiTarget = targets.find(function(i) { return i.multiple; });
-            if (multiTarget) targets = [multiTarget];
-            if (!addEl && !targets.length) {
-              if (upload.ambiguous || add.ambiguous) return 'Target foto ambigu';
-              return 'Target foto tidak ditemukan';
-            }
-            info.push('input=' + allInputs.length + ' dekat=' + near.length + ' target=' + targets.length + ' tombol=' + (addEl ? addEl.tagName : 'tidak ada'));
-
-            function setFiles(input, list, useReactFallback) {
-              var dt = new DataTransfer();
-              list.forEach(function(f) { dt.items.add(f); });
-              try { input.files = dt.files; } catch (e) {}
-              input.dispatchEvent(new Event('input', { bubbles: true }));
-              input.dispatchEvent(new Event('change', { bubbles: true }));
-              if (useReactFallback) {
-                try {
-                  var k = Object.keys(input).find(function(x) { return x.indexOf('__reactProps') === 0 || x.indexOf('__reactEventHandlers') === 0; });
-                  if (k && input[k] && typeof input[k].onChange === 'function') {
-                    input[k].onChange({
-                      target: input, currentTarget: input, type: 'change',
-                      persist: function() {}, preventDefault: function() {}, stopPropagation: function() {},
-                      nativeEvent: new Event('change')
-                    });
-                  }
-                } catch (e) {}
-              }
-            }
-
-            function assignToInputs(useReactFallback) {
-              if (!targets.length) return false;
-              if (targets[0].multiple) {
-                setFiles(targets[0], files, useReactFallback);
-              } else {
-                files.forEach(function(f, idx) { if (targets[idx]) setFiles(targets[idx], [f], useReactFallback); });
-              }
-              return true;
-            }
-
-            // Cegat input file yang dibuat/diklik Facebook agar dialog file Windows tidak muncul
-            function installInterceptor() {
-              window.__pendingPhotoFiles = files;
-              window.__pendingPhotoIndex = 0;
-              window.__pendingPhotoUsed = false;
-              window.__setPhotoFiles = setFiles;
-              function feedInput(inp) {
-                var list = window.__pendingPhotoFiles || [];
-                var idx = window.__pendingPhotoIndex || 0;
-                if (idx >= list.length) return false;
-                var batch = inp.multiple ? list.slice(idx) : [list[idx]];
-                window.__pendingPhotoIndex = idx + batch.length;
-                window.__pendingUsedAt = Date.now();
-                window.__pendingPhotoUsed = window.__pendingPhotoIndex >= list.length;
-                window.__setPhotoFiles(inp, batch, true);
-                return true;
-              }
-              if (window.__fileClickPatched) return;
-              window.__fileClickPatched = true;
-              var origClick = HTMLInputElement.prototype.click;
-              HTMLInputElement.prototype.click = function() {
-                if (this.type === 'file' && window.__pendingPhotoFiles && !window.__pendingPhotoUsed) {
-                  if (feedInput(this)) return;
-                }
-                return origClick.apply(this, arguments);
-              };
-              document.addEventListener('click', function(e) {
-                if (!window.__pendingPhotoFiles || window.__pendingPhotoUsed) return;
-                var t = e.target;
-                var inp = null;
-                if (t && t.tagName === 'INPUT' && t.type === 'file') inp = t;
-                else if (t && t.closest) {
-                  var lb = t.closest('label');
-                  if (lb && lb.control && lb.control.type === 'file') inp = lb.control;
-                }
-                if (inp) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  feedInput(inp);
-                }
-              }, true);
-            }
-
-            // Klik tombol "Tambahkan foto" dilakukan oleh aplikasi (klik asli), bukan di sini
-            if (attempt === 1) {
-              installInterceptor();
-              if (!addEl && targets.length) {
-                info.push('cara=cegat+input-langsung');
-                assignToInputs(true);
-              } else {
-                info.push('cara=cegat+klik-asli');
-              }
-            } else if (attempt === 2) {
-              info.push('cara=cegat+input+react+klik-asli');
-              installInterceptor();
-              assignToInputs(true);
-            } else {
-              info.push('cara=cegat+drag-drop+klik-asli');
-              installInterceptor();
-              var dt2 = new DataTransfer();
-              files.forEach(function(f) { dt2.items.add(f); });
-              var zone = addEl ? (addEl.closest('label, [role="button"], div') || addEl) : (document.querySelector('form') || document.body);
-              ['dragenter', 'dragover', 'drop'].forEach(function(t) {
-                zone.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt2 }));
-              });
-            }
-
-            window.__photosDone = true;
-            window.__photosDoneAt = Date.now();
-            return 'percobaan ' + attempt + ' -> ' + info.join(', ');
-          } catch (e) {
-            return 'ERR: ' + e.message;
+            return null;
           }
-        })();
-      `;
+          for (const input of kept) inputs.add(input);
+          viaPortal = true;
+        }
+      }
+      return { control, kind: upload.el ? 'unggah' : 'addphoto', area, inputs: [...inputs], viaPortal };
+    }
+
+    function usablePhotoInput(input, count) {
+      if (input.type !== 'file' || input.matches(':disabled') || (!input.multiple && count > 1)) return false;
+      const accept = input.accept.trim();
+      return !accept || accept.split(',').some(value => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(value.trim()));
+    }
+
+    function photoPreviewSnapshot(state) {
+      if (!state?.area.isConnected) return null;
+      const sources = new Set();
+      for (const img of state.area.querySelectorAll('img')) {
+        if (state.control.contains(img)) continue;
+        const src = img.currentSrc || img.getAttribute('src');
+        if (src && img.complete && img.naturalWidth > 0 && img.getClientRects().length) sources.add(src);
+      }
+      return sources;
+    }
+
+    function marketplacePhotoStatus(state, now) {
+      if (!state || state.phase === 'prepared') return 'NEED_PHOTOS';
+      if (state.phase === 'verified') return 'PHOTO_VERIFIED';
+      if (state.phase === 'failed') return 'PHOTO_FAILED';
+      const current = photoPreviewSnapshot(state);
+      const count = current ? [...current].filter(src => !state.baseline.has(src)).length : -1;
+      if (count === state.expected) {
+        state.completeSince ??= now;
+        if (now - state.completeSince >= 3000) {
+          state.phase = 'verified';
+          return 'PHOTO_VERIFIED';
+        }
+      } else {
+        state.completeSince = null;
+      }
+      if (now - state.started >= 25000) {
+        // Rantai fallback: percobaan #1 (klik) -> #2 (isi input langsung) -> #3 (drag&drop).
+        // Kiriman CDP yang tidak diketahui (via 'cdp') tidak boleh memicu fallback atau replay.
+        const advance = next => {
+          state.phase = next;
+          state.started = now;
+          state.completeSince = null;
+        };
+        if (state.phase === 'armed') {
+          advance('assign2');
+          return 'PHOTO_RETRY_2';
+        }
+        if (state.phase === 'sent' && state.via !== 'cdp') {
+          advance('assign2');
+          return 'PHOTO_RETRY_2';
+        }
+        if (state.phase === 'sent2') {
+          advance('drop3');
+          return 'PHOTO_RETRY_3';
+        }
+        state.phase = 'failed';
+        return 'PHOTO_FAILED';
+      }
+      if (state.phase === 'assign2') return 'PHOTO_RETRY_2';
+      if (state.phase === 'drop3') return 'PHOTO_RETRY_3';
+      return 'WAITING_UPLOAD';
+    }
+
+    function buildPhotoCdpPrepareScript(count) {
+      return '(' + function (resolve, targetFor, usable, snapshot, count) {
+        // R-45.4-T1 audit: setiap penolakan menulis kode alasan ke side-channel;
+        // skrip tetap mengembalikan null persis seperti sebelumnya (perilaku tidak berubah).
+        window.__smPrepareLast = null;
+        document.querySelectorAll('[data-sm-photo-target]').forEach(el => el.removeAttribute('data-sm-photo-target'));
+        // R-45.4: resolver kini menerima report + count agar alasan penolakan
+        // khusus (mis. photo-input-not-usable) tersedia di side-channel.
+        const rr = {};
+        const target = targetFor(resolve, document, rr, count);
+        if (!target) { window.__smPrepareLast = rr.reason || 'no-target'; return null; }
+        if (target.inputs.length > 1) { window.__smPrepareLast = 'inputs-ambiguous'; return null; }
+        const state = window.__marketplacePhoto ||= { ...target, expected: count, phase: 'prepared' };
+        if (state.phase !== 'prepared' || state.area !== target.area || state.control !== target.control) { window.__smPrepareLast = 'state-mismatch(stale-DOM-atau-fase-asing)'; return null; }
+        state.baseline ??= snapshot(state);
+        if (!state.baseline) { window.__smPrepareLast = 'baseline-missing'; return null; }
+        if (state.baseline.size) { window.__smPrepareLast = 'baseline-nonempty(size=' + state.baseline.size + ')'; return null; }
+        const input = target.inputs[0];
+        if (input && (input.files.length || !usable(input, count))) { window.__smPrepareLast = 'input-unusable(files=' + input.files.length + ',multiple=' + !!input.multiple + ',disabled=' + !!input.disabled + ',count=' + count + ')'; return null; }
+        if (input?.isConnected) input.setAttribute('data-sm-photo-target', '1');
+        return { cdp: Boolean(input?.isConnected), kind: target.kind };
+      }.toString() + ')(' + [marketplaceControl, resolvePhotoTarget, usablePhotoInput, photoPreviewSnapshot, count].join(',') + ')';
+    }
+
+    function buildPhotoInjectScript(photos) {
+      return '(' + function (photos, usable) {
+        const state = window.__marketplacePhoto;
+        if (state?.phase !== 'prepared' || !state.area.isConnected || !state.control.isConnected) return false;
+        const files = photos.map(photo => new File([
+          Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
+        ], photo.name, { type: photo.type }));
+        state.phase = 'armed';
+        state.started = Date.now();
+        state.control.addEventListener('click', function intercept(event) {
+          if (!event.isTrusted || state.phase !== 'armed' || window.__marketplacePhoto !== state) return;
+          state.control.removeEventListener('click', intercept, true);
+          const known = new Set(document.querySelectorAll('input[type="file"]'));
+          const prototype = HTMLInputElement.prototype;
+          const click = prototype.click;
+          const create = document.createElement;
+          const created = new Set();
+          let candidate = null;
+          let ambiguous = false;
+          const collect = input => {
+            if (!state.inputs.includes(input) && (known.has(input) ||
+                !created.has(input))) {
+              ambiguous = true;
+            } else if (!usable(input, files.length) || input.files.length || candidate && candidate !== input) {
+              ambiguous = true;
+            } else {
+              candidate = input;
+            }
+          };
+          document.createElement = function (...args) {
+            const element = create.apply(this, args);
+            if (event.eventPhase && element instanceof HTMLInputElement) created.add(element);
+            return element;
+          };
+          prototype.click = function (...args) {
+            if (this.type === 'file' && event.eventPhase) collect(this);
+            else return click.apply(this, args);
+          };
+          const label = state.control.closest('label');
+          if (label?.control?.type === 'file') {
+            event.preventDefault();
+            collect(label.control);
+          }
+          setTimeout(() => {
+            prototype.click = click;
+            document.createElement = create;
+            if (window.__marketplacePhoto !== state || state.phase !== 'armed') return;
+            if (ambiguous || !candidate) {
+              state.phase = 'failed';
+              return;
+            }
+            try {
+              const transfer = new DataTransfer();
+              for (const file of files) transfer.items.add(file);
+              candidate.files = transfer.files;
+              state.phase = 'sent';
+              state.started = Date.now();
+              candidate.dispatchEvent(new Event('input', { bubbles: true }));
+              candidate.dispatchEvent(new Event('change', { bubbles: true }));
+            } catch (error) {
+              state.phase = 'failed';
+            }
+          });
+        }, { capture: true });
+        return true;
+      }.toString() + ')(' + JSON.stringify(photos) + ',' + usablePhotoInput.toString() + ')';
+    }
+
+    // Fallback #2: isi file langsung ke input milik resolvePhotoTarget (state.inputs),
+    // seperti attempt===2 pada referensi lama: DataTransfer + Event 'input'/'change'.
+    // Identitas ketat: hanya satu input terkait; ambigu gagal-close dan lanjut ke #3.
+    function buildPhotoAssignScript(photos) {
+      return '(' + function (photos, usable) {
+        const state = window.__marketplacePhoto;
+        if (!state || state.phase !== 'assign2' || !state.area.isConnected || !state.control.isConnected) return false;
+        try {
+          if (state.inputs.length !== 1) {
+            state.phase = 'drop3';
+            state.started = Date.now();
+            state.completeSince = null;
+            return false;
+          }
+          const input = state.inputs[0];
+          if (!input || !input.isConnected || !usable(input, photos.length)) {
+            state.phase = 'drop3';
+            state.started = Date.now();
+            state.completeSince = null;
+            return false;
+          }
+          const current = input.files;
+          const identical = current && current.length === photos.length &&
+            Array.from(current).every((file, index) => file && file.name === photos[index].name);
+          if (!identical) {
+            const transfer = new DataTransfer();
+            for (const photo of photos) {
+              transfer.items.add(new File([
+                Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
+              ], photo.name, { type: photo.type }));
+            }
+            input.files = transfer.files;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          state.phase = 'sent2';
+          state.started = Date.now();
+          state.completeSince = null;
+          return true;
+        } catch (error) {
+          state.phase = 'drop3';
+          state.started = Date.now();
+          state.completeSince = null;
+          return false;
+        }
+      }.toString() + ')(' + JSON.stringify(photos) + ',' + usablePhotoInput.toString() + ')';
+    }
+
+    // Fallback #3: drop DataTransfer ke area kontrol (attempt>=3 pada referensi lama:
+    // dragenter/dragover/drop). Hanya berjalan bila #2 gagal; tidak pernah mengulang kiriman.
+    function buildPhotoDropScript(photos) {
+      return '(' + function (photos) {
+        const state = window.__marketplacePhoto;
+        if (!state || state.phase !== 'drop3') return false;
+        try {
+          const transfer = new DataTransfer();
+          for (const photo of photos) {
+            transfer.items.add(new File([
+              Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
+            ], photo.name, { type: photo.type }));
+          }
+          const zone = (state.control.isConnected && state.control) || (state.area.isConnected && state.area);
+          if (!zone) {
+            state.phase = 'failed';
+            return false;
+          }
+          ['dragenter', 'dragover', 'drop'].forEach(type => {
+            zone.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }));
+          });
+          state.phase = 'sent3';
+          state.started = Date.now();
+          state.completeSince = null;
+          return true;
+        } catch (error) {
+          state.phase = 'failed';
+          return false;
+        }
+      }.toString() + ')(' + JSON.stringify(photos) + ')';
+    }
+
+    // R-45: probe kesiapan area foto TANPA mengubah state (baca-saja).
+    // Memberi alasan terkategori bila area foto belum siap, sebelum start dilakukan sekali.
+    // Ringkasan terbatas & sanitasi: hanya atribut struktural, tanpa data pengguna.
+    function buildPhotoReadinessProbeScript(count) {
+      return '(' + function (resolve, targetFor, usable, count) {
+        const state = window.__marketplacePhoto;
+        // R-45.3 audit: ID input stabil antar-probe (ekspando, tanpa data pengguna).
+        const reg = window.__smProbeReg || (window.__smProbeReg = { seq: 0 });
+        const usableSafe = input => { try { return !!usable(input, count); } catch (e) { return false; } };
+        // R-45.3-T2b: rujukan elemen hidup disimpan paralel; rekonsiliasi assoc
+        // membandingkan elemen hidup (bukan ringkasan) agar identitas cocok.
+        // Ringkasan tetap data polos — rujukan hidup tidak keluar dari skrip.
+        const censusEls = [];
+        const census = Array.from(document.querySelectorAll('input[type="file"]')).map(input => {
+          censusEls.push(input);
+          const rect = typeof input.getBoundingClientRect === 'function' ? input.getBoundingClientRect() : null;
+          let parent = input.parentElement, ancDepth = 0;
+          while (parent && ancDepth < 6) { ancDepth++; parent = parent.parentElement; }
+          if (!input.__smProbeId) input.__smProbeId = 'smi' + (++reg.seq);
+          let filesLen = -1;
+          try { filesLen = input.files ? input.files.length : -1; } catch (e) {}
+          return {
+            id: input.__smProbeId,
+            accept: input.accept || '', multiple: !!input.multiple, disabled: !!input.disabled,
+            type: input.type || 'file', visible: input.getClientRects ? input.getClientRects().length > 0 : false,
+            rect: rect ? { w: Math.round(rect.width), h: Math.round(rect.height) } : null,
+            connected: input.isConnected, parentTag: input.parentElement ? input.parentElement.tagName : null,
+            ancDepth, filesLen, usable: usableSafe(input), assoc: null
+          };
+        });
+        const report = {
+          reason: 'ready', statePhase: state ? state.phase : null, inputCount: census.length, inputs: census,
+          stage: null, dialog: false, form: false, bestText: null, control: null
+        };
+        if (state && state.phase && state.phase !== 'prepared') return report; // sudah ada percobaan berjalan
+        // Diagnostik konteks terbatas: dialog/form terdekat dari input pertama, dan
+        // teks kontrol "foto" terbaik (maks 24 karakter) untuk membandingkan allowlist.
+        const firstInput = typeof document.querySelector === 'function' ? document.querySelector('input[type="file"]') : null;
+        if (firstInput && typeof firstInput.closest === 'function') {
+          const dialog = firstInput.closest('[role="dialog"]');
+          report.dialog = !!dialog;
+          report.form = !!firstInput.closest('form');
+          if (dialog && typeof dialog.querySelectorAll === 'function') {
+            const btns = dialog.querySelectorAll('div, span, label, button, [role="button"]');
+            const probeWords = /tambahkan foto|tambah foto|add photo|unggah foto|upload photo|foto & video|foto dan video|add photo & video/i;
+            for (const btn of btns) {
+              const t = String(btn.innerText || btn.textContent || '').trim();
+              if (t && probeWords.test(t)) { report.bestText = t.slice(0, 24); break; }
+            }
+          }
+        }
+        // R-45.3 audit: ringkasan kontrol terbatas (tag/role/teks <=32, tanpa HTML).
+        const controlSummary = kind => {
+          let r;
+          try { r = resolve(kind); } catch (e) { return { kind, found: false, probeError: true }; }
+          if (!r || !r.el) return { kind, found: false, ambiguous: !!(r && r.ambiguous) };
+          const el = r.el;
+          let rect = null, hidden = false;
+          try {
+            rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            const style = getComputedStyle(el);
+            hidden = !!style && style.visibility !== 'visible';
+          } catch (e) {}
+          let role = null, disabled = false;
+          try { role = el.getAttribute ? (el.getAttribute('role') || null) : null; } catch (e) {}
+          try { disabled = el.matches ? !!el.matches(':disabled') : !!el.disabled; } catch (e) {}
+          let text = null;
+          try {
+            text = String(el.innerText ?? el.textContent ?? el.value ?? '').replace(/\s+/g, ' ').trim().slice(0, 32) || null;
+          } catch (e) {}
+          return {
+            kind, found: true, ambiguous: !!r.ambiguous, tag: el.tagName || null, role, text,
+            visible: !!(rect && rect.width > 0 && rect.height > 0 && !hidden), disabled
+          };
+        };
+        report.control = { unggah: controlSummary('unggah'), addphoto: controlSummary('addphoto') };
+        let target = null;
+        const resolverReport = {};
+        try { target = targetFor(resolve, document, resolverReport, count); } catch (e) { report.reason = 'marketplace-form-not-ready'; return report; }
+        report.stage = resolverReport.stage || null;
+        if (!target) {
+          // R-45.4: alasan khusus dari resolver (mis. photo-input-not-usable)
+          // diutamakan di atas label generik.
+          if (resolverReport.reason) {
+            report.reason = resolverReport.reason;
+            if (resolverReport.fail) report.fail = resolverReport.fail;
+            return report;
+          }
+          report.reason = (resolve('unggah').ambiguous || resolve('addphoto').ambiguous) ? 'photo-target-ambiguous' : 'photo-section-not-found';
+          return report;
+        }
+        report.stage = resolverReport.stage || 'none';
+        // R-45.3 audit: replikasi baca-saja jalur asosiasi resolvePhotoTarget per kandidat
+        // (mengapa input masuk/keluar cakupan; tidak mengubah resolusi).
+        const control = target.control;
+        const ariaIds = String(control.getAttribute ? (control.getAttribute('aria-controls') || '') : '').split(/\s+/).filter(Boolean);
+        let labelOfControl = null;
+        try { labelOfControl = control.closest ? control.closest('label') : null; } catch (e) {}
+        const ancestors = [];
+        let anc = control.parentElement;
+        for (let depth = 0; anc && depth < 6; depth++, anc = anc.parentElement) ancestors.push(anc);
+        for (let ci = 0; ci < censusEls.length; ci++) {
+          const live = censusEls[ci];
+          let why = 'outside-scope';
+          try {
+            if (control.contains && control.contains(live)) why = 'control-subtree';
+            else if (labelOfControl && labelOfControl.control === live) why = 'label-control';
+            else if (ariaIds.length && live.id && ariaIds.includes(live.id)) why = 'aria-controls';
+            else if (ancestors.some(a => a.querySelectorAll && Array.from(a.querySelectorAll('input[type="file"]')).includes(live))) why = 'ancestor';
+            else if (target.viaPortal && Array.isArray(target.inputs) && target.inputs.includes(live)) why = 'portal';
+          } catch (e) { why = 'probe-error'; }
+          census[ci].assoc = why;
+        }
+        if (target.inputs.length > 1) { report.reason = 'photo-target-ambiguous'; return report; }
+        if (target.inputs.length === 0) { report.reason = 'photo-input-not-found'; report.kind = target.kind; return report; }
+        const input = target.inputs[0];
+        // R-45.4-T1 audit: alasan terminal tetap sama, tetapi kini membawa rincian
+        // kegagalan terstruktur agar log host dapat membedakan sebabnya (input tak
+        // usable / input sudah berisi berkas / baseline state R-44 tidak kosong).
+        // R-45.4 fix 1: alasan khusus, bukan lagi label generik.
+        if (!usable(input, count) || (input.files && input.files.length)) {
+          report.reason = 'photo-input-not-usable';
+          report.fail = { where: 'probe-target-input', unusable: !usable(input, count), hasFiles: !!(input.files && input.files.length), multiple: !!input.multiple, disabled: !!input.disabled, accept: String(input.accept || '').slice(0, 64), filesLen: input.files ? input.files.length : -1, count };
+          return report;
+        }
+        if (state && state.baseline && state.baseline.size) {
+          report.reason = 'photo-state-stale';
+          report.fail = { where: 'probe-state-baseline', baselineSize: state.baseline.size, statePhase: state.phase || null, via: state.via || null, expected: state.expected === undefined ? null : state.expected };
+          return report;
+        }
+        return report;
+      }.toString() + ')(' + [marketplaceControl, resolvePhotoTarget, usablePhotoInput, JSON.stringify(count)].join(',') + ')';
+    }
+
+    // R-45.4 fix 3: reset bersih state mesin foto — SNIPPET YANG SAMA dipakai
+    // awal percobaan (postOneListing) dan pemulihan state basi di sini. Hanya
+    // menghapus state mesin + penanda target; tidak menyentuh sesi/kuki.
+    function buildMarketplacePhotoResetScript() {
+      return "window.__marketplacePhoto = null; window.__smPhotoTarget = null; window.__photoFallbackSnapshot = null; window.__smPrepareLast = null; window.__smStartReason = null; true";
+    }
+
+    // R-45: tunggu area foto benar-benar siap (batas 20s x mult), lalu mulai unggah SEKALI.
+    // Tidak pernah memanggil start dua kali; state machine R-44 dan anti-duplikat tetap utuh.
+    // R-45.3 audit: logging siklus hidup interaksi tambah-foto, terbatas & tanpa data pengguna
+    // (kontrol ditemukan/tidak, jumlah input sebelum/sesudah klik, dialog, input baru,
+    // transisi kegunaan input, alasan asosiasi per kandidat). Tanpa cookie/kredensial/HTML.
+    async function ensureMarketplacePhotoReadiness(wv, photos, sp, log) {
+      const deadline = Date.now() + 20000 * Math.max(1, sp.mult);
+      let lastReason = null;
+      let lastClick = 0;
+      let lastSig = null;
+      let lastInfo = null;
+      let clickCount = null;
+      const matchedControl = info => {
+        const ctl = info && info.control ? info.control : {};
+        return ctl.unggah && ctl.unggah.found ? ctl.unggah
+          : (ctl.addphoto && ctl.addphoto.found ? ctl.addphoto : null);
+      };
+      const diagSig = info => {
+        if (!info) return 'null';
+        const ins = (info.inputs || []).slice(0, 8);
+        const m = matchedControl(info);
+        return JSON.stringify([
+          info.reason, info.kind || null, info.dialog ? 1 : 0, info.form ? 1 : 0, info.inputCount,
+          ins.map(i => i.id || '?').join(','),
+          ins.map(i => (i.usable ? 'U' : 'u')).join(''),
+          ins.map(i => String(i.assoc || '?').slice(0, 4)).join(','),
+          m ? `${m.kind}${m.ambiguous ? '!' : ''}/${m.tag || '?'}${m.visible ? '' : '(sembunyi)'}${m.disabled ? '(disabled)' : ''}:"${m.text || ''}"` : 'none'
+        ]);
+      };
+      const diagDetail = (prev, cur) => {
+        const before = prev ? prev.inputs || [] : [];
+        const after = cur.inputs || [];
+        const prevIds = new Set(before.map(i => i.id || '?'));
+        const fresh = after.filter(i => !prevIds.has(i.id || '?')).length;
+        const transitions = after.map(i => {
+          const was = before.find(b => (b.id || '?') === (i.id || '?'));
+          if (!was) return null;
+          if (!!was.usable !== !!i.usable) return `${i.id || '?'}:guna=${i.usable ? 1 : 0}`;
+          return null;
+        }).filter(Boolean).slice(0, 8).join(' ');
+        let dialogNote = '';
+        if (prev && !prev.dialog && cur.dialog) dialogNote = ' dialog=tampil';
+        if (prev && prev.dialog && !cur.dialog) dialogNote = ' dialog=hilang';
+        return `jumlah ${prev ? prev.inputCount : '?'}=${cur.inputCount}` +
+          `${fresh ? ` +${fresh}input-baru` : ''}${transitions ? `; ${transitions}` : ''}${dialogNote}` +
+          `${cur.kind ? ` kind=${cur.kind}` : ''}; alasan=${cur.reason}`;
+      };
+      const probe = () => safeExec(wv, buildPhotoReadinessProbeScript(photos.length), 8000);
+      let info = await probe();
+      while (!info) {
+        // Halaman belum bisa dieksekusi (navigasi/muat): coba lagi dalam batas waktu
+        if (Date.now() >= deadline) return { ok: false, reason: 'marketplace-form-not-ready' };
+        await new Promise(r => setTimeout(r, Math.round(1300 * sp.mult)));
+        info = await probe();
+      }
+      // R-45.4 fix 1: alasan terminal kini khusus; label generik tidak lagi
+      // dihasilkan probe.
+      while (info && info.reason !== 'ready' && info.reason !== 'photo-input-not-usable' && info.reason !== 'photo-state-stale' && Date.now() < deadline) {
+        // R-45.3 audit: laporkan transisi diagnostik antar-probe (baca-saja, terbatas).
+        const sig = diagSig(info);
+        if (lastSig !== null && sig !== lastSig) log(`🔎 Foto: ${diagDetail(lastInfo, info)}`);
+        lastSig = sig;
+        lastInfo = info;
+        if (info.reason !== lastReason) {
+          lastReason = info.reason;
+          const stage = info.stage ? ` [${info.stage}${info.dialog ? ' dialog' : ''}${info.form ? ' form' : ''}${info.bestText ? ` "${info.bestText}"` : ''}]` : '';
+          const m = matchedControl(info);
+          const ctlNote = m
+            ? ` kontrol=${m.kind}${m.ambiguous ? ' ambig' : ''}/${m.tag || '?'}${m.visible ? '' : ' tersembunyi'}${m.disabled ? ' disabled' : ''} "${m.text || ''}"`
+            : ' kontrol=tidak-ditemukan';
+          log(`🖼 Foto: ${info.reason}${stage} (input berkas: ${info.inputCount}${ctlNote}) — menunggu area foto siap…`);
+        }
+        // Facebook kadang hanya membuat input berkas setelah tombol ditekan:
+        // klik kontrol sekali per jendela, lalu tunggu input muncul (alur warisan).
+        // R-45.3-T2: JANGAN klik ulang bila dialog sudah terbuka (status `dialog`
+        // dari probe) — klik berulang saat dialog terbuka merusak alur.
+        if (info.reason === 'photo-input-not-found' && info.kind && !info.dialog && Date.now() - lastClick > 4000) {
+          lastClick = Date.now();
+          clickCount = info.inputCount;
+          const point = await safeExec(wv, buildCenterScript(info.kind), 8000);
+          if (point && realClickWebview(wv, point)) log(`🖱️ Foto: klik tombol tambah foto agar input muncul… (input sebelum klik: ${clickCount})`);
+          else log(point ? `⚠️ Foto: klik tombol tambah foto tidak terkirim (input sebelum klik: ${clickCount})` : `⚠️ Foto: posisi klik tombol tambah foto tidak dapat dihitung (input sebelum klik: ${clickCount})`);
+        }
+        await new Promise(r => setTimeout(r, Math.round(1300 * sp.mult)));
+        info = await probe();
+      }
+      // R-45.4 fix 3: definisi state basi yang TEPAT. Basi (boleh direset):
+      //   - fase 'prepared' dengan baseline tidak kosong TANPA via 'cdp'
+      //     (tak ada kiriman berjalan pada percobaan ini), atau
+      //   - fase terminal percobaan lampau ('failed' / 'verified').
+      // BUKAN basi (jangan direset — lindungi unggahan berjalan): fase kirim
+      // ('armed'/'sent'/'assign2'/'sent2'/'drop3'/'sent3') atau via 'cdp'.
+      const staleEligible = (phase, via) => via !== 'cdp' && (phase == null || phase === 'prepared' || phase === 'failed' || phase === 'verified');
+      const recoverStaleState = async evidence => {
+        log(`🖼 Foto: reset bersih state R-44 (reset awal percobaan yang sama) — bukti: ${evidence}`);
+        await safeExec(wv, buildMarketplacePhotoResetScript(), 8000);
+        const after = await probe();
+        if (after && after.reason === 'ready' && (!after.statePhase || after.statePhase === 'prepared')) {
+          log('🖼 Foto: reset bersih berhasil; lanjut alur kesiapan');
+          return after;
+        }
+        log(`🖼 Foto: reset bersih tetap gagal; alasan=${after ? after.reason : 'null'} statePhase=${after ? after.statePhase : 'null'}${after && after.fail ? ' fail=' + JSON.stringify(after.fail) : ''}`);
+        return null;
+      };
+      // R-45.4-T1 audit: jalur keluar terminal kini dilog (dulu SUNYI — inilah
+      // sebab run produksi memperlihatkan alasan generik tanpa satu pun baris
+      // 🖼/🔎: probe PERTAMA sudah terminal sehingga putaran while tidak pernah
+      // masuk dan logger alasan tidak pernah berjalan). Snapshot penuh Stage A
+      // dilog SEBELUM kembali apa pun alasannya.
+      if (info && info.reason === 'photo-state-stale') {
+        const f = info.fail || {};
+        const ins = (info.inputs || []).slice(0, 8).map(i => `${i.id || '?'}(${i.usable ? 'U' : 'u'};${i.assoc || '?'};files=${i.filesLen})`).join(' ');
+        log(`🖼 Foto: probe terminal photo-state-stale [stage=${info.stage || 'none'} dialog=${info.dialog ? 1 : 0} form=${info.form ? 1 : 0} statePhase=${info.statePhase || 'null'}] fail=${JSON.stringify(f)} input=${info.inputCount} ${ins}`);
+        if (staleEligible(f.statePhase, f.via)) {
+          const recovered = await recoverStaleState(`probe-state-baseline baselineSize=${f.baselineSize} statePhase=${f.statePhase} via=${f.via}`);
+          if (recovered) info = recovered;
+          else return { ok: false, reason: 'photo-state-stale' };
+        } else {
+          log('🖼 Foto: fase kirim berjalan / via-cdp — TIDAK direset (lindungi unggahan berjalan)');
+          return { ok: false, reason: 'photo-state-stale' };
+        }
+      }
+      if (info && info.reason === 'photo-input-not-usable') {
+        const f = info.fail ? ' fail=' + JSON.stringify(info.fail) : '';
+        const ins = (info.inputs || []).slice(0, 8).map(i => `${i.id || '?'}(${i.usable ? 'U' : 'u'};${i.assoc || '?'};files=${i.filesLen})`).join(' ');
+        log(`🖼 Foto: probe terminal photo-input-not-usable [stage=${info.stage || 'none'} dialog=${info.dialog ? 1 : 0} form=${info.form ? 1 : 0} statePhase=${info.statePhase || 'null'}]${f} input=${info.inputCount} ${ins}`);
+        return { ok: false, reason: info.reason };
+      }
+      if (!info || info.reason !== 'ready') return { ok: false, reason: info ? info.reason : 'photo-section-not-found' };
+      if (info.statePhase && info.statePhase !== 'prepared') {
+        // R-45.4 fix 1 (jalur 4 T1): probe 'ready' tetapi mesin fase R-44 berada
+        // di fase lain — laporkan 'photo-state-stale' dengan rincian fase, dan
+        // pulihkan bila keadaan itu basi (bukan unggahan berjalan).
+        const viaNow = await safeExec(wv, 'window.__marketplacePhoto ? (window.__marketplacePhoto.via || null) : null', 4000);
+        log(`🖼 Foto: area siap tetapi state R-44 fase=${info.statePhase} via=${viaNow}`);
+        if (staleEligible(info.statePhase, viaNow)) {
+          const recovered = await recoverStaleState(`fase=${info.statePhase} via=${viaNow}`);
+          if (recovered) info = recovered;
+          else return { ok: false, reason: 'photo-state-stale' };
+        } else {
+          log('🖼 Foto: fase kirim berjalan / via-cdp — TIDAK direset (lindungi unggahan berjalan)');
+          return { ok: false, reason: 'photo-state-stale' };
+        }
+      }
+      log('📤 Foto: mulai unggah sekali (persiapan CDP → kirim → klik)');
+      if (await startMarketplacePhotoUpload(wv, photos, log)) return { ok: true };
+      // R-45.4 fix 1 (jalur 5 T1): start gagal sesaat setelah siap — alasan
+      // internal start dibawa lewat side-channel (__smStartReason /
+      // __smPrepareLast) ditambah bukti inject/klik; label generik hanya bila
+      // alasan sungguhan benar-benar tidak diketahui, dan buktinya tetap dilog.
+      const prepareWhy = await safeExec(wv, 'window.__smStartReason || window.__smPrepareLast || null', 4000);
+      const recheck = await probe();
+      let reason;
+      if (prepareWhy) reason = String(prepareWhy);
+      else if (recheck && recheck.reason && recheck.reason !== 'ready') reason = recheck.reason;
+      else reason = 'photo-upload-not-started';
+      log(`📤 Foto: start gagal sesaat setelah siap; alasan=${reason} (bukti: __smStartReason/__smPrepareLast=${prepareWhy ? String(prepareWhy).slice(0, 160) : 'null'} recheck=${recheck ? recheck.reason : 'null'} statePhase=${recheck ? recheck.statePhase : 'null'}${recheck && recheck.fail ? ' fail=' + JSON.stringify(recheck.fail) : ''})`);
+      return { ok: false, reason };
+    }
+
+    async function startMarketplacePhotoUpload(wv, photos, log) {
+      const say = typeof log === 'function' ? log : () => {};
+      const safeOrigin = () => {
+        try {
+          const u = typeof wv.getURL === 'function' ? wv.getURL() : '';
+          return u ? String(new URL(u).origin) : '(tanpa url)';
+        } catch (e) { return '(url tidak terbaca)'; }
+      };
+      const safeWcId = () => {
+        try { const id = wv && typeof wv.getWebContentsId === 'function' ? wv.getWebContentsId() : null; return Number.isInteger(id) ? id : null; } catch (e) { return null; }
+      };
+      // R-45.4 fix 1 (jalur 5 T1): alasan internal start disimpan ke side-channel
+      // halaman (additif) agar ensureMarketplacePhotoReadiness dapat melaporkan
+      // sebab persis, bukan label generik. Tanpa data pengguna.
+      let startWhy = null;
+      const noteWhy = async why => {
+        if (!why) return;
+        startWhy = String(why);
+        try { await safeExec(wv, 'window.__smStartReason = ' + JSON.stringify(startWhy) + '; true', 4000); } catch (e) {}
+      };
+      // ===== Stage B: persiapan =====
+      let plan = await safeExec(wv, buildPhotoCdpPrepareScript(photos.length), 8000);
+      if (!plan) {
+        // R-45.4-T1 audit: skrip persiapan menolak (null). Baca alasan sisi halaman
+        // (ditulis oleh buildPhotoCdpPrepareScript sebelum setiap return null).
+        const why = await safeExec(wv, 'window.__smPrepareLast || "null(plan-nihil)"', 4000) || 'null(plan-nihil)';
+        say(`📤 Foto: persiapan CDP DITOLAK skrip (plan=null, wcId=${safeWcId()}, origin=${safeOrigin()}) alasan=${why}`);
+        // R-45.4 fix 4: state-mismatch (DOM usang antara probe dan persiapan, atau
+        // fase asing) → re-resolve SEKALI (bounded) dan coba persiapan ulang,
+        // bukan gagal diam-diam. Skrip persiapan sendiri membersihkan penanda dan
+        // menjalankan resolver ulang.
+        if (String(why).startsWith('state-mismatch')) {
+          say('📤 Foto: state-mismatch — re-resolve sekali dan coba persiapan ulang (bounded, 1x)');
+          plan = await safeExec(wv, buildPhotoCdpPrepareScript(photos.length), 8000);
+          if (!plan) {
+            const why2 = await safeExec(wv, 'window.__smPrepareLast || "null(plan-nihil)"', 4000) || 'null(plan-nihil)';
+            say(`📤 Foto: persiapan ulang juga DITOLAK alasan=${why2}`);
+            await noteWhy(why2);
+            return false;
+          }
+        } else {
+          await noteWhy(why);
+          return false;
+        }
+      }
+      say(`📤 Foto: persiapan ok (cdp=${plan.cdp ? 1 : 0}, kind=${plan.kind || '?'}, wcId=${safeWcId()}, origin=${safeOrigin()})`);
+      if (plan.cdp) {
+        // ===== Stage D: kirim via CDP =====
+        const cdp = await uploadPhotosViaCdp(wv, photos);
+        say(`📤 Foto: CDP setFileInputFiles selesai hasil=${cdp ? JSON.stringify(cdp).slice(0, 120) : 'null(jalur IPC tidak tersedia)'}`);
+        if (cdp && cdp.dispatched !== false) {
+          // IPC timeout or a post-dispatch error leaves delivery unknown. Observe only.
+          // via 'cdp' menandai kiriman tak pasti: tidak boleh memicu fallback atau replay.
+          const marked = await safeExec(wv, 'Object.assign(window.__marketplacePhoto, { phase: "sent", via: "cdp", started: Date.now() }); true', 5000) === true;
+          say(`📤 Foto: fase state digeser ke sent(via=cdp) ${marked ? 'ok' : 'GAGAL (halaman tidak merespons — fase tetap prepared!)'}`);
+          if (!marked) await noteWhy('cdp-mark-failed(fase-tetap-prepared)');
+          return marked;
+        }
+        say('📤 Foto: CDP tidak terkirim; turun ke jalur inject + klik asli');
+      }
+      // ===== Stage B lanjutan: inject berkas =====
+      const injected = await safeExec(wv, buildPhotoInjectScript(photos), 8000);
+      if (injected !== true) {
+        const phaseNow = await safeExec(wv, 'window.__marketplacePhoto ? String(window.__marketplacePhoto.phase) : "null"', 4000);
+        say(`📤 Foto: inject DITOLAK (hasil=${JSON.stringify(injected)}, fase state sekarang=${phaseNow})`);
+        await noteWhy(`inject-refused(hasil=${JSON.stringify(injected)},fase=${phaseNow})`);
+        return false;
+      }
+      // ===== Stage C: klik asli =====
+      const point = await safeExec(wv, buildCenterScript(plan.kind));
+      if (!point) {
+        say(`📤 Foto: titik klik ${plan.kind} tidak terhitung — klik tidak dikirim`);
+        await noteWhy(`click-point-uncomputed(kind=${plan.kind})`);
+        return false;
+      }
+      const clicked = realClickWebview(wv, point);
+      say(`📤 Foto: klik asli ${plan.kind} di (${point.x},${point.y}) → ${clicked ? 'terkirim' : 'DITOLAK (sendInputEvent tidak tersedia/error)'}`);
+      if (!clicked) await noteWhy(`click-rejected(kind=${plan.kind})`);
+      return Boolean(clicked);
+    }
+
+    // Pengemudi fallback: dipanggil dari putaran status ketika mesin fase meminta percobaan berikutnya.
+    async function driveMarketplacePhotoFallback(wv, photos, status) {
+      if (status === 'PHOTO_RETRY_2') {
+        await safeExec(wv, buildPhotoAssignScript(photos), 8000);
+        return true;
+      }
+      if (status === 'PHOTO_RETRY_3') {
+        await safeExec(wv, buildPhotoDropScript(photos), 8000);
+        return true;
+      }
+      return false;
     }
 
     // ===== SKRIP DI DALAM HALAMAN (dijalankan lewat executeJavaScript) =====
@@ -3151,30 +3726,15 @@
             const targetCategory = ${JSON.stringify(categoryTarget)};
             const targetLoc = ${JSON.stringify(location)};
 
-            // Halaman "Pratinjau" setelah foto masuk: minta aplikasi menekan tombol Simpan
             const photosExpected = ${photos.length > 0};
+            const photoPreviewSnapshot = ${photoPreviewSnapshot.toString()};
+            const photoStatus = photosExpected ? (${marketplacePhotoStatus.toString()})(window.__marketplacePhoto, Date.now()) : 'PHOTO_VERIFIED';
+            if (photosExpected && photoStatus !== 'PHOTO_VERIFIED' && photoStatus !== 'NEED_PHOTOS') return photoStatus;
             const preview = resolveControl('preview');
             if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
             if (photosExpected && preview.el) {
-              if (!resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
-              sessionStorage.setItem('__mpPhotoSaved', '1');
-              window.__photosDone = true;
+              if (photoStatus !== 'PHOTO_VERIFIED' || !resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
               return 'PHOTO_PREVIEW';
-            }
-
-            // Kotak dialog "Tambahkan foto" berisi tombol "Unggah foto": minta aplikasi menekannya (klik asli)
-            const upload = resolveControl('unggah');
-            if (photosExpected && upload.ambiguous) return 'WAITING_PHOTO_UPLOAD';
-            if (photosExpected && sessionStorage.getItem('__mpPhotoSaved') !== '1' && upload.el) {
-              if (!window.__pendingPhotoFiles) { window.__photosDone = false; return 'NEED_PHOTOS'; }
-              if (window.__pendingPhotoUsed) {
-                if (Date.now() - (window.__pendingUsedAt || 0) > 8000) {
-                  window.__pendingPhotoUsed = false;
-                  return 'PHOTO_UPLOAD_MODAL';
-                }
-                return 'WAITING_UPLOAD';
-              }
-              return 'PHOTO_UPLOAD_MODAL';
             }
 
             const morePlaces = resolveControl('morePlaces');
@@ -3211,8 +3771,6 @@
             const priceEl = fields.priceEl;
             const descEl = fields.descEl;
             const targetPrice = ${JSON.stringify(price)};
-            const hasPhotos = ${photos.length > 0};
-            const photoSaved = sessionStorage.getItem('__mpPhotoSaved') === '1';
 
             const targetTitle = ${JSON.stringify(title)};
             const targetDesc = ${JSON.stringify(desc)};
@@ -3235,31 +3793,7 @@
             }
 
             if (titleEl || priceEl) {
-              // URUTAN 1: FOTO DULU. Minta host menyuntikkan file, lalu pastikan pratinjau benar-benar muncul.
-              // Judul, harga, keterangan, kategori, dan lokasi baru dikerjakan setelah foto selesai.
-              if (hasPhotos && !photoSaved) {
-                if (!window.__photosDone) {
-                  if ((window.__photoAttempts || 0) >= 3) return 'PHOTO_FAILED';
-                  return 'NEED_PHOTOS';
-                }
-                if (window.__pendingPhotoFiles && (window.__pendingPhotoIndex || 0) < window.__pendingPhotoFiles.length &&
-                    (window.__pendingPhotoIndex || 0) > 0) {
-                  if (Date.now() - (window.__pendingUsedAt || 0) < 1200) return 'WAITING_UPLOAD';
-                  if (resolveControl('addphoto').el || resolveControl('unggah').el) return 'NEED_NEXT_PHOTO';
-                }
-                const sinceUpload = Date.now() - (window.__photosDoneAt || 0);
-                const gotPreview = document.images.length > (window.__imgBase || 0) ||
-                  !!document.querySelector('img[src^="blob:"], img[src^="data:"], [style*="blob:"], [style*="data:image"]');
-                if (!gotPreview) {
-                  if (sinceUpload > 9000) {
-                    if ((window.__photoAttempts || 0) >= 3) return 'PHOTO_FAILED';
-                    window.__photosDone = false;
-                    return 'NEED_PHOTOS_RETRY';
-                  }
-                  return 'WAITING_UPLOAD';
-                }
-                if (sinceUpload < 3000) return 'WAITING_UPLOAD';
-              }
+              if (photoStatus !== 'PHOTO_VERIFIED') return photoStatus;
 
               if (titleEl && normNl(titleEl.value) !== normNl(targetTitle)) {
                 if ((attempts.title || 0) >= 2) setReactInputValue(titleEl, targetTitle);
@@ -3430,7 +3964,9 @@
       }
       await humanWait(1200, sp);
       try {
-        await safeExec(wv, "sessionStorage.removeItem('__isNavigatingToSell'); sessionStorage.removeItem('__mpPhotoSaved'); window.__photoAttempts = 0; window.__pendingPhotoUsed = false; window.__categoryClickAttempted = false; window.__locationClickAttempted = false; window.__skipClickAttempted = false; window.__photosDone = false; window.__photosDoneAt = 0; window.__typeAttempts = {}; window.__typePlan = null; window.__locationDone = false; window.__locVerified = false; window.__listingFieldsWaitAt = 0; sessionStorage.removeItem('__smLocDone');");
+        // R-45.4 fix 3: reset state mesin foto memakai SNIPPET YANG SAMA dengan
+        // pemulihan state basi (buildMarketplacePhotoResetScript).
+        await safeExec(wv, "sessionStorage.removeItem('__isNavigatingToSell'); " + buildMarketplacePhotoResetScript().replace(/; true$/, ';') + " window.__categoryClickAttempted = false; window.__locationClickAttempted = false; window.__skipClickAttempted = false; window.__typeAttempts = {}; window.__typePlan = null; window.__locationDone = false; window.__locVerified = false; window.__listingFieldsWaitAt = 0; sessionStorage.removeItem('__smLocDone');");
       } catch (e) {}
 
       try {
@@ -3443,7 +3979,8 @@
 
       let loopCount = 0;
       let lastSaveClick = 0;
-      let lastUploadClick = 0;
+      let photoUploadStarted = false;
+      let photoFailReason = null;
       let locAttempts = 0;
       let locVerifyFails = 0;
       let locationFailed = false;
@@ -3505,7 +4042,7 @@
 
         // ===== DETEKSI MACET: status yang sama terlalu lama -> pulihkan bertahap, lalu gagalkan agar diulang =====
         if (status !== lastStatus) { lastStatus = status; sameSince = Date.now(); }
-        if (['NEED_TYPING', 'NEED_LOCATION', 'NEED_PHOTOS', 'NEED_PHOTOS_RETRY', 'NEED_NEXT_PHOTO', 'PHOTO_UPLOAD_MODAL', 'PHOTO_PREVIEW', 'PRICE_RETRY', 'VERIFY_LOCATION'].indexOf(status) > -1) sameSince = Date.now(); // status aksi: sedang bekerja, bukan macet
+        if (['NEED_TYPING', 'NEED_LOCATION', 'NEED_PHOTOS', 'PHOTO_PREVIEW', 'PRICE_RETRY', 'VERIFY_LOCATION', 'PHOTO_RETRY_2', 'PHOTO_RETRY_3'].indexOf(status) > -1) sameSince = Date.now(); // status aksi: sedang bekerja, bukan macet
         const stalledMs = Date.now() - sameSince;
         try {
           if (status === 'WAITING' || status === 'NAVIGATING') {
@@ -3605,54 +4142,29 @@
               locationFailed = true;
             }
           }
-          if (status === 'NEED_PHOTOS' || status === 'NEED_PHOTOS_RETRY') {
-            // CARA UTAMA: DOM.setFileInputFiles lewat CDP. Menembus value tracker React/Facebook.
-            // Hanya dicoba sekali di percobaan pertama; bila pratinjau tetap tak muncul, metode lama dipakai.
-            const photosTried = await safeExec(wv, 'window.__photoAttempts || 0', 4000);
-            let cdp = null;
-            if (!photosTried) cdp = await uploadPhotosViaCdp(wv, photos);
-            if (cdp && cdp.ok) {
-              // Tandai unggahan agar state machine menunggu pratinjau nyata, bukan menyuntik ulang.
-              await safeExec(wv, "window.__imgBase = document.images.length; window.__photoAttempts = (window.__photoAttempts || 0) + 1; window.__photosDone = true; window.__photosDoneAt = Date.now(); window.__pendingPhotoFiles = window.__pendingPhotoFiles || []; window.__pendingPhotoIndex = (window.__pendingPhotoFiles || []).length; window.__pendingPhotoUsed = true; window.__pendingUsedAt = Date.now();", 8000);
-              log(`🚀 Upload foto via CDP (DOM.setFileInputFiles): ${cdp.count} file, menunggu pratinjau…`);
-              // Tunggu pratinjau NYATA (gambar/blob) benar-benar muncul sebelum lanjut isi form.
-              const previewSeen = await waitForPhotoPreview(wv, 20000);
-              if (previewSeen) log('🖼️ Pratinjau foto terdeteksi, lanjut isi form');
-              else log('⚠️ Pratinjau foto belum terdeteksi setelah CDP upload');
-            } else {
-              if (cdp && cdp.error) log(`ℹ️ CDP upload tidak tersedia (${cdp.error}); pakai fallback DOM`);
-              const res = await safeExec(wv, buildPhotoInjectScript(photos), 90000);
-              console.log(`[${acc.id}] Injeksi foto: ${res}`);
-              log(res);
-              // Klik asli pada "Tambahkan foto" supaya Facebook memicu pemilihan file (yang sudah dicegat)
-              await humanWait(300, sp);
-              if (/^(Target foto|Input foto)/.test(res || '')) { result = 'GAGAL: foto'; break; }
-              const uploadControl = await safeExec(wv, `(${marketplaceControl.toString()})('unggah').el !== null`);
-              const addLabel = uploadControl ? 'Unggah foto' : 'Tambahkan foto';
-              const addPt = await safeExec(wv, buildCenterScript(uploadControl ? 'unggah' : 'addphoto'));
-              if (addPt && realClickWebview(wv, addPt)) {
-                log(`Klik asli "${addLabel}"`);
-              } else if (/target=[1-9]/.test(res || '')) {
-                log('ℹ️ Input foto diisi langsung, menunggu pratinjau…');
-              } else {
-                log('⚠️ Tombol foto tidak ditemukan');
-              }
+          if (status === 'NEED_PHOTOS') {
+            if (photoUploadStarted) {
+              // R-45.4 fix 1 (jalur 3 T1): NEED_PHOTOS dua kali dalam satu percobaan
+              // = percobaan kirim sudah berjalan (mis. skrip pemindah fase
+              // sent(via=cdp) gagal dieksekusi saat halaman navigasi) → alasan
+              // khusus dengan bukti fase + via-cdp, bukan label generik.
+              const phaseNow = await safeExec(wv, 'window.__marketplacePhoto ? String(window.__marketplacePhoto.phase) : "null"', 4000);
+              const cdpMarked = await safeExec(wv, 'window.__marketplacePhoto && window.__marketplacePhoto.via === "cdp" ? 1 : 0', 4000);
+              log(`🖼 Foto: NEED_PHOTOS masuk kedua kali pada satu percobaan (fase state=${phaseNow}, via-cdp=${cdpMarked ? 1 : 0}) — alasan khusus photo-already-attempted`);
+              photoFailReason = photoFailReason || 'photo-already-attempted';
+              result = 'GAGAL: foto';
+              break;
             }
+            photoUploadStarted = true;
+            // R-45: tunggu area foto siap dulu (alasan terkategori), lalu mulai unggah sekali.
+            const photoStart = await ensureMarketplacePhotoReadiness(wv, photos, sp, log);
+            if (!photoStart.ok) { photoFailReason = photoStart.reason; result = 'GAGAL: foto'; break; }
           }
-          if (status === 'NEED_NEXT_PHOTO') {
-            const uploadControl = await safeExec(wv, `(${marketplaceControl.toString()})('unggah').el !== null`);
-            const addPt = await safeExec(wv, buildCenterScript(uploadControl ? 'unggah' : 'addphoto'));
-            if (addPt && realClickWebview(wv, addPt)) {
-              log(`Klik asli "${uploadControl ? 'Unggah foto' : 'Tambahkan foto'}" (foto berikutnya)`);
-            }
-          }
-          if (status === 'PHOTO_UPLOAD_MODAL') {
-            if (Date.now() - lastUploadClick > 3000) {
-              lastUploadClick = Date.now();
-              const upPt = await safeExec(wv, buildCenterScript('unggah'));
-              if (upPt && realClickWebview(wv, upPt)) log('Klik asli "Unggah foto"');
-            }
-          }
+          // R-45.4-T1 audit Stage D: transisi status mesin fase foto kini terlihat di log.
+          if (status === 'WAITING_UPLOAD' && status !== lastStatus) log('📤 Foto: unggah berjalan (menunggu pratinjau stabil)…');
+          if (status === 'PHOTO_RETRY_2' && status !== lastStatus) log('📤 Foto: fase state → assign2 (fallback #2 diaktifkan mesin fase)');
+          if (status === 'PHOTO_RETRY_3' && status !== lastStatus) log('📤 Foto: fase state → drop3 (fallback #3 diaktifkan mesin fase)');
+          if (status === 'PHOTO_VERIFIED' && status !== lastStatus) log('📤 Foto: pratinjau terverifikasi');
           if (status === 'PHOTO_PREVIEW') {
             if (Date.now() - lastSaveClick > 3000) {
               lastSaveClick = Date.now();
@@ -3664,7 +4176,19 @@
           console.warn(`[${acc.id}] langkah error:`, err && err.message ? err.message : err);
         }
 
-        if (status === 'PHOTO_FAILED') { log('❌ Foto gagal terunggah setelah 3 cara. Tidak dipublikasikan.'); result = 'GAGAL: foto'; break; }
+        // Rantai fallback foto: #2 (isi input langsung) lalu #3 (drag&drop) hanya setelah
+        // percobaan sebelumnya gagal terverifikasi. Kiriman CDP tak diketahui tidak pernah diulang.
+        if (status === 'PHOTO_RETRY_2' || status === 'PHOTO_RETRY_3') {
+          try {
+            await driveMarketplacePhotoFallback(wv, photos, status);
+            if (status === 'PHOTO_RETRY_2') log('↪️ Fallback foto #2: isi input langsung');
+            else log('↪️ Fallback foto #3: drag & drop');
+          } catch (err) {
+            console.warn(`[${acc.id}] fallback foto error:`, err && err.message ? err.message : err);
+          }
+        }
+
+        if (status === 'PHOTO_FAILED') { photoFailReason = 'photo-preview-timeout'; log('❌ Jumlah pratinjau foto tidak terverifikasi. Tidak dipublikasikan.'); result = 'GAGAL: foto'; break; }
         if (status === 'SKIPPED') { result = 'GAGAL: form publikasi tidak tersedia'; break; }
         if (status === 'ALL_DONE') { result = 'GAGAL: tombol Publikasikan tidak ditemukan'; break; }
         if (locationFailed) { result = 'GAGAL: lokasi'; break; }
@@ -3674,6 +4198,13 @@
 
       if (result === 'SUBMIT_UNCONFIRMED') return result;
       if (run.cancelled) return 'CANCELLED';
+      if (photoUploadStarted && result !== 'OK') {
+        // Gagal selain foto (macet, layar tidak merespons) setelah unggah dimulai tetap dimasking
+        // menjadi GAGAL: foto ( perilaku lama), tetapi tanpa alasan foto palsu.
+        accSt.lastPhotoFailReason = photoFailReason;
+        return 'GAGAL: foto';
+      }
+      accSt.lastPhotoFailReason = null;
       // Setelah iklan terbit: lewati tawaran grup, lalu kembali ke halaman awal Marketplace
       if (result === 'OK') await finishAfterPublish(wv, acc.name, sp);
       return result;
@@ -3750,7 +4281,7 @@
             setCardState(acc.id, 'error', 'Perlu verifikasi · hasil publikasi belum pasti');
             return { okCount, failCount, status: 'submit-unconfirmed' };
           }
-          if (res === 'OK' || res === 'CANCELLED') break;
+          if (res === 'OK' || res === 'CANCELLED' || res === 'GAGAL: foto') break;
 
           if (res === 'NOT_LOGGED_IN') {
             if (ctx.requireReady) {
@@ -3776,7 +4307,10 @@
           okCount++;
         } else {
           failCount++;
-          log(`❌ ${progress}: ${res} (sudah ${attempt}x dicoba)`);
+          const accState = typeof ACC_STATE !== 'undefined' ? ACC_STATE[acc.id] : null;
+          const photoReason = res === 'GAGAL: foto' && accState?.lastPhotoFailReason ? ` — ${accState.lastPhotoFailReason}` : '';
+          log(`❌ ${progress}: ${res}${photoReason} (sudah ${attempt}x dicoba)`);
+          if (accState) accState.lastPhotoFailReason = null;
         }
 
         // Jeda antar iklan seperti orang yang berpindah ke iklan berikutnya
@@ -3810,7 +4344,9 @@
     }
 
     function marketplaceQueueView(groupId, id) {
-      if (POPOUT) return window.opener?.marketplaceQueueView(groupId, id) || null;
+      // Popout hanya mendelegasikan grup lain; grup sendiri harus diselesaikan
+      // di jendela popout itu sendiri (opener memblokir grup yang sudah pop-out).
+      if (POPOUT && groupId !== POPOUT_GID) return window.opener?.marketplaceQueueView(groupId, id) || null;
       if (!fbAllowed(groupId)) return null;
       const grid = document.getElementById(fbGridId(groupId));
       const views = document.querySelectorAll('#' + CSS.escape('wv-' + id));
