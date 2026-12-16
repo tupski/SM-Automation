@@ -115,8 +115,8 @@ test('Chromium edits, validates, previews local photos, cancels and resets', { s
   })()`), 1);
   const saved = await evaluate(`(() => {
     const card = document.querySelector('article');
-    return { text: card.textContent, title: card.querySelector('h2').textContent,
-      markup: !!card.querySelector('h2 b'), image: card.querySelector('img').src, focus: document.activeElement.textContent };
+    return { text: card.textContent, title: card.querySelector('h3').textContent,
+      markup: !!card.querySelector('h3 b'), image: card.querySelector('img').src, focus: document.activeElement.textContent };
   })()`);
   assert.equal(saved.title, '<b>Updated desk</b>');
   assert.equal(saved.markup, false);
@@ -130,7 +130,28 @@ test('Chromium edits, validates, previews local photos, cancels and resets', { s
     document.querySelector('#cancel').click();
   })()`);
   assert.equal(await evaluate("document.querySelector('article img').src"), saved.image);
-  assert.equal(await evaluate("document.querySelector('article h2').textContent"), saved.title);
+  assert.equal(await evaluate("document.querySelector('article h3').textContent"), saved.title);
+  assert.equal(await evaluate(`(() => {
+    const run = document.querySelector('.simulate');
+    run.click();
+    run.click();
+    return document.querySelector('#activity-entries').childElementCount;
+  })()`), 1);
+  const simulation = await evaluate(`new Promise((resolve) => {
+    const log = document.querySelector('#activity-entries');
+    const observer = new MutationObserver(() => {
+      if (log.childElementCount !== 5) return;
+      observer.disconnect();
+      resolve(Array.from(log.children, (item) => item.lastElementChild.textContent));
+    });
+    observer.observe(log, { childList: true });
+    setTimeout(() => resolve(null), 4000);
+  })`);
+  assert.match(simulation?.[0] ?? '', /Demo account B/);
+  assert.match(simulation[1], /synthetic Marketplace/);
+  assert.match(simulation[2], /Updated desk.*990\.000.*Surabaya.*independent agent/);
+  assert.match(simulation[3], /1 local photo/);
+  assert.equal(simulation[4], 'Review ready. Simulation complete.');
   assert.ok(requests.every(({ method, url }) => method === 'GET' && (url.startsWith(`${origin}/`) || url.startsWith(`blob:${origin}/`))));
   await cdp('Page.enable');
   const loaded = new Promise((resolve) => {
@@ -144,6 +165,7 @@ test('Chromium edits, validates, previews local photos, cancels and resets', { s
   await cdp('Page.reload');
   await loaded;
   await viewLoaded();
-  assert.equal(await evaluate("document.querySelector('article h2').textContent"), 'Oak writing desk');
+  assert.equal(await evaluate("document.querySelector('article h3').textContent"), 'Oak writing desk');
+  assert.equal(await evaluate("document.querySelector('#activity-entries').childElementCount"), 0);
   assert.equal(await evaluate("document.querySelector('article img')"), null);
 });

@@ -1974,7 +1974,7 @@
       const bar = document.getElementById('photo-report-bar');
       if (bar) bar.classList.remove('hidden');
       const row = document.createElement('div');
-      row.textContent = `${accName}: ${msg}`;
+      row.textContent = msg.startsWith('[photo-diag v1] ') ? msg : `${accName}: ${msg}`;
       box.appendChild(row);
       while (box.children.length > 300) box.removeChild(box.firstChild);
       if (!box.__raf) box.__raf = requestAnimationFrame(() => { box.__raf = 0; box.scrollTop = box.scrollHeight; });
@@ -2016,8 +2016,8 @@
       // R-45.4 fix 2 (divergensi resolver/probe): kriteria kegunaan identik
       // usablePhotoInput, ditulis self-contained karena fungsi ini disuntikkan
       // berdiri sendiri ke skrip halaman dan harness tes.
-      const usableLike = input => {
-        if (input.type !== 'file' || input.matches(':disabled') || (!input.multiple && c > 1)) return false;
+      const usableLike = (input, requested = c) => {
+        if (input.type !== 'file' || input.matches(':disabled') || (!input.multiple && requested > 1)) return false;
         const acc = String(input.accept || '').trim();
         return !acc || acc.split(',').some(v => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(v.trim()));
       };
@@ -2059,6 +2059,7 @@
         const input = id && doc.getElementById(id);
         if (input?.type === 'file') inputs.add(input);
       }
+      const explicitlyLinked = new Set(inputs);
       // Jalur warisan: bila tidak ada input di subtree kontrol, telusuri 6 tingkat
       // leluhur (backup/index.html:1910-1920) dan kumpulkan input di tiap tingkat.
       if (!inputs.size) {
@@ -2123,7 +2124,9 @@
           viaPortal = true;
         }
       }
-      return { control, kind: upload.el ? 'unggah' : 'addphoto', area, inputs: [...inputs], viaPortal };
+      const single = c > 1 && inputs.size === 1 && [...inputs].every(input =>
+        explicitlyLinked.has(input) && !input.multiple && usableLike(input, 1));
+      return { control, kind: upload.el ? 'unggah' : 'addphoto', area, inputs: [...inputs], viaPortal, single };
     }
 
     function usablePhotoInput(input, count) {
@@ -2132,23 +2135,33 @@
       return !accept || accept.split(',').some(value => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(value.trim()));
     }
 
-    function photoPreviewSnapshot(state) {
-      if (!state?.area.isConnected) return null;
+    function photoPreviewSnapshot(state, resolve, targetFor) {
+      if (!state) return null;
+      let { area, control } = state;
+      if (!area.isConnected || !control.isConnected) {
+        if (!resolve || !state.scope?.isConnected) return null;
+        const live = targetFor(resolve, document, {}, 1);
+        if (!live || live.inputs.length > 1 || live.kind !== state.kind ||
+            !state.scope.contains(live.area) || !state.scope.contains(live.control)) return null;
+        ({ area, control } = live);
+      }
       const sources = new Set();
-      for (const img of state.area.querySelectorAll('img')) {
-        if (state.control.contains(img)) continue;
+      for (const img of area.querySelectorAll('img')) {
+        if (control.contains(img)) continue;
         const src = img.currentSrc || img.getAttribute('src');
         if (src && img.complete && img.naturalWidth > 0 && img.getClientRects().length) sources.add(src);
       }
       return sources;
     }
 
-    function marketplacePhotoStatus(state, now) {
+    function marketplacePhotoStatus(state, now, resolve, targetFor) {
       if (!state || state.phase === 'prepared') return 'NEED_PHOTOS';
       if (state.phase === 'verified') return 'PHOTO_VERIFIED';
       if (state.phase === 'failed') return 'PHOTO_FAILED';
-      const current = photoPreviewSnapshot(state);
+      if (state.phase === 'sequential') return 'WAITING_UPLOAD';
+      const current = photoPreviewSnapshot(state, resolve, targetFor);
       const count = current ? [...current].filter(src => !state.baseline.has(src)).length : -1;
+      state.previewNew = count;
       if (count === state.expected) {
         state.completeSince ??= now;
         if (now - state.completeSince >= 3000) {
@@ -2198,16 +2211,96 @@
         const target = targetFor(resolve, document, rr, count);
         if (!target) { window.__smPrepareLast = rr.reason || 'no-target'; return null; }
         if (target.inputs.length > 1) { window.__smPrepareLast = 'inputs-ambiguous'; return null; }
-        const state = window.__marketplacePhoto ||= { ...target, expected: count, phase: 'prepared' };
+        const scope = target.control.closest('form,[role="dialog"]');
+        const state = window.__marketplacePhoto ||= { ...target, scope, expected: count, phase: 'prepared' };
         if (state.phase !== 'prepared' || state.area !== target.area || state.control !== target.control) { window.__smPrepareLast = 'state-mismatch(stale-DOM-atau-fase-asing)'; return null; }
         state.baseline ??= snapshot(state);
         if (!state.baseline) { window.__smPrepareLast = 'baseline-missing'; return null; }
         if (state.baseline.size) { window.__smPrepareLast = 'baseline-nonempty(size=' + state.baseline.size + ')'; return null; }
         const input = target.inputs[0];
-        if (input && (input.files.length || !usable(input, count))) { window.__smPrepareLast = 'input-unusable(files=' + input.files.length + ',multiple=' + !!input.multiple + ',disabled=' + !!input.disabled + ',count=' + count + ')'; return null; }
+        if (input && (input.files.length || !usable(input, target.single ? 1 : count))) { window.__smPrepareLast = 'input-unusable(files=' + input.files.length + ',multiple=' + !!input.multiple + ',disabled=' + !!input.disabled + ',count=' + count + ')'; return null; }
+        const directReason = count !== 1 ? 'count' : !scope?.isConnected ? 'no-live-form-dialog' :
+          !input ? 'no-associated-input' : !input.isConnected ? 'input-detached' : 'eligible';
+        const plan = { kind: target.kind, directReason, portal: Boolean(target.viaPortal), scope: Boolean(scope?.isConnected), input: Boolean(input?.isConnected) };
+        if (directReason === 'eligible') return { ...plan, direct: true };
+        if (target.single) return { ...plan, single: true };
         if (input?.isConnected) input.setAttribute('data-sm-photo-target', '1');
-        return { cdp: Boolean(input?.isConnected), kind: target.kind };
+        return { ...plan, cdp: plan.input };
       }.toString() + ')(' + [marketplaceControl, resolvePhotoTarget, usablePhotoInput, photoPreviewSnapshot, count].join(',') + ')';
+    }
+
+    function buildPhotoSingleStepScript(index, mark) {
+      return '(' + function (resolve, targetFor, usable, snapshot, index, mark) {
+        const state = window.__marketplacePhoto;
+        if (state?.phase !== 'sequential' || document.querySelector('input[type="password"]')) return false;
+        const live = targetFor(resolve, document, {}, state.expected);
+        if (!live || live.kind !== state.kind || !live.single ||
+            !state.scope?.isConnected || !state.scope.contains(live.area) || !state.scope.contains(live.control)) return false;
+        const current = snapshot(live);
+        const prior = state.singlePreviews;
+        if (!current || [...prior].some(src => !current.has(src))) return false;
+        if (!mark) {
+          if (current.size !== index + 1) {
+            state.completeSince = null;
+            return current.size === index ? null : false;
+          }
+          const added = [...current].find(src => !prior.has(src));
+          if (added !== state.pendingPreview) {
+            state.pendingPreview = added;
+            state.completeSince = Date.now();
+          }
+          state.completeSince ??= Date.now();
+          if (Date.now() - state.completeSince < 3000) return null;
+          state.singlePreviews = current;
+          return true;
+        }
+        const input = live.inputs[0];
+        if (current.size !== index || !input.isConnected || input.files.length || !usable(input, 1)) return false;
+        document.querySelectorAll('[data-sm-photo-target]').forEach(el => el.removeAttribute('data-sm-photo-target'));
+        input.setAttribute('data-sm-photo-target', '1');
+        state.completeSince = null;
+        return true;
+      }.toString() + ')(' + [marketplaceControl, resolvePhotoTarget, usablePhotoInput, photoPreviewSnapshot, index, mark].join(',') + ')';
+    }
+
+    async function uploadMarketplacePhotosSequentially(wv, photos) {
+      const began = await safeExec(wv, `(() => {
+        const state = window.__marketplacePhoto;
+        if (state?.phase !== 'prepared' || !state.scope?.isConnected) return false;
+        Object.assign(state, { phase: 'sequential', via: 'cdp', singlePreviews: state.baseline });
+        return true;
+      })()`, 4000);
+      if (began !== true) return false;
+      let verified = false;
+      try {
+        for (let index = 0; index < photos.length; index++) {
+          if (await safeExec(wv, buildPhotoSingleStepScript(index, true), 4000) !== true) return false;
+          const result = await uploadPhotosViaCdp(wv, [photos[index]]);
+          if (!result?.ok || result.count !== 1) return false;
+          const deadline = Date.now() + 25000;
+          let observed;
+          do {
+            observed = await safeExec(wv, buildPhotoSingleStepScript(index, false), 4000);
+            if (observed !== null) break;
+            await sleep(250);
+          } while (Date.now() < deadline);
+          if (observed !== true) return false;
+        }
+        verified = await safeExec(wv, `(() => {
+          const state = window.__marketplacePhoto;
+          if (state?.phase !== 'sequential' || state.singlePreviews.size !== state.expected) return false;
+          state.phase = 'verified';
+          return true;
+        })()`, 4000) === true;
+        return verified;
+      } finally {
+        await safeExec(wv, `(() => {
+          const state = window.__marketplacePhoto;
+          if (state?.phase === 'sequential') state.phase = 'failed';
+          document.querySelectorAll('[data-sm-photo-target]').forEach(el => el.removeAttribute('data-sm-photo-target'));
+          return true;
+        })()`, 4000);
+      }
     }
 
     function buildPhotoInjectScript(photos) {
@@ -2281,10 +2374,20 @@
     // Fallback #2: isi file langsung ke input milik resolvePhotoTarget (state.inputs),
     // seperti attempt===2 pada referensi lama: DataTransfer + Event 'input'/'change'.
     // Identitas ketat: hanya satu input terkait; ambigu gagal-close dan lanjut ke #3.
-    function buildPhotoAssignScript(photos) {
-      return '(' + function (photos, usable) {
+    function buildPhotoAssignScript(photos, direct = false) {
+      return '(' + function (photos, usable, resolve, targetFor, snapshot, direct) {
         const state = window.__marketplacePhoto;
-        if (!state || state.phase !== 'assign2' || !state.area.isConnected || !state.control.isConnected) return false;
+        if (!state || state.phase !== (direct ? 'prepared' : 'assign2') || !state.area.isConnected || !state.control.isConnected) return false;
+        if (direct) {
+          const live = targetFor(resolve, document, {}, 1);
+          if (photos.length !== 1 || state.expected !== 1 || !state.scope?.isConnected ||
+              !live || live.area !== state.area || live.control !== state.control ||
+              live.control.closest('form,[role="dialog"]') !== state.scope || live.inputs.length !== 1 ||
+              live.inputs[0] !== state.inputs[0] || !live.inputs[0].isConnected ||
+              !usable(live.inputs[0], 1) || live.inputs[0].files.length || snapshot(state)?.size !== 0) return false;
+          // Lock before touching the input. A timeout or partial dispatch must not trigger replay.
+          Object.assign(state, { phase: 'sent-direct', via: 'direct', started: Date.now(), completeSince: null });
+        }
         try {
           if (state.inputs.length !== 1) {
             state.phase = 'drop3';
@@ -2310,20 +2413,22 @@
               ], photo.name, { type: photo.type }));
             }
             input.files = transfer.files;
+            state.assignedFileCount = input.files.length;
             input.dispatchEvent(new Event('input', { bubbles: true }));
             input.dispatchEvent(new Event('change', { bubbles: true }));
           }
-          state.phase = 'sent2';
+          if (!direct) state.phase = 'sent2';
           state.started = Date.now();
           state.completeSince = null;
           return true;
         } catch (error) {
+          if (direct) return true; // Observe only after assignment may have started.
           state.phase = 'drop3';
           state.started = Date.now();
           state.completeSince = null;
           return false;
         }
-      }.toString() + ')(' + JSON.stringify(photos) + ',' + usablePhotoInput.toString() + ')';
+      }.toString() + ')(' + [JSON.stringify(photos), usablePhotoInput, marketplaceControl, resolvePhotoTarget, photoPreviewSnapshot, direct].join(',') + ')';
     }
 
     // Fallback #3: drop DataTransfer ke area kontrol (attempt>=3 pada referensi lama:
@@ -2478,7 +2583,7 @@
         // kegagalan terstruktur agar log host dapat membedakan sebabnya (input tak
         // usable / input sudah berisi berkas / baseline state R-44 tidak kosong).
         // R-45.4 fix 1: alasan khusus, bukan lagi label generik.
-        if (!usable(input, count) || (input.files && input.files.length)) {
+        if (!input.isConnected || !usable(input, target.single ? 1 : count) || (input.files && input.files.length)) {
           report.reason = 'photo-input-not-usable';
           report.fail = { where: 'probe-target-input', unusable: !usable(input, count), hasFiles: !!(input.files && input.files.length), multiple: !!input.multiple, disabled: !!input.disabled, accept: String(input.accept || '').slice(0, 64), filesLen: input.files ? input.files.length : -1, count };
           return report;
@@ -2591,7 +2696,7 @@
       //   - fase terminal percobaan lampau ('failed' / 'verified').
       // BUKAN basi (jangan direset — lindungi unggahan berjalan): fase kirim
       // ('armed'/'sent'/'assign2'/'sent2'/'drop3'/'sent3') atau via 'cdp'.
-      const staleEligible = (phase, via) => via !== 'cdp' && (phase == null || phase === 'prepared' || phase === 'failed' || phase === 'verified');
+      const staleEligible = (phase, via) => via !== 'cdp' && via !== 'direct' && (phase == null || phase === 'prepared' || phase === 'failed' || phase === 'verified');
       const recoverStaleState = async evidence => {
         log(`🖼 Foto: reset bersih state R-44 (reset awal percobaan yang sama) — bukti: ${evidence}`);
         await safeExec(wv, buildMarketplacePhotoResetScript(), 8000);
@@ -2704,11 +2809,25 @@
           return false;
         }
       }
-      say(`📤 Foto: persiapan ok (cdp=${plan.cdp ? 1 : 0}, kind=${plan.kind || '?'}, wcId=${safeWcId()}, origin=${safeOrigin()})`);
+      const route = plan;
+      const reasons = ['count', 'no-live-form-dialog', 'no-associated-input', 'input-detached', 'eligible'];
+      const kind = ['addphoto', 'unggah'].includes(plan.kind) ? plan.kind : 'unknown';
+      say(`[photo-diag v1] route=${plan.direct ? 'datatransfer' : plan.single ? 'sequential' : plan.cdp ? 'cdp' : 'chooser'} kind=${kind} direct=${reasons.includes(route?.directReason) ? route.directReason : 'unknown'} portal=${route ? Number(route.portal === true) : '?'} scope=${route ? Number(route.scope === true) : '?'} input=${route ? Number(route.input === true) : '?'}`);
+      if (plan.direct) {
+        const assigned = await safeExec(wv, buildPhotoAssignScript(photos, true), 8000);
+        say(`[photo-diag v1] datatransfer started=${Number(assigned === true)}`);
+        if (assigned !== true) await noteWhy('photo-direct-not-confirmed');
+        return assigned === true;
+      }
+      if (plan.single) {
+        const verified = await uploadMarketplacePhotosSequentially(wv, photos);
+        if (!verified) await noteWhy('photo-sequential-not-verified');
+        return verified;
+      }
       if (plan.cdp) {
         // ===== Stage D: kirim via CDP =====
         const cdp = await uploadPhotosViaCdp(wv, photos);
-        say(`📤 Foto: CDP setFileInputFiles selesai hasil=${cdp ? JSON.stringify(cdp).slice(0, 120) : 'null(jalur IPC tidak tersedia)'}`);
+        say(`[photo-diag v1] cdp delivery=${!cdp || cdp.dispatched === false ? 'not-sent' : cdp.ok === true ? 'sent' : 'uncertain'}`);
         if (cdp && cdp.dispatched !== false) {
           // IPC timeout or a post-dispatch error leaves delivery unknown. Observe only.
           // via 'cdp' menandai kiriman tak pasti: tidak boleh memicu fallback atau replay.
@@ -3728,7 +3847,7 @@
 
             const photosExpected = ${photos.length > 0};
             const photoPreviewSnapshot = ${photoPreviewSnapshot.toString()};
-            const photoStatus = photosExpected ? (${marketplacePhotoStatus.toString()})(window.__marketplacePhoto, Date.now()) : 'PHOTO_VERIFIED';
+            const photoStatus = photosExpected ? (${marketplacePhotoStatus.toString()})(window.__marketplacePhoto, Date.now(), resolveControl, ${resolvePhotoTarget.toString()}) : 'PHOTO_VERIFIED';
             if (photosExpected && photoStatus !== 'PHOTO_VERIFIED' && photoStatus !== 'NEED_PHOTOS') return photoStatus;
             const preview = resolveControl('preview');
             if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
@@ -4041,7 +4160,8 @@
         nullStreak = 0;
 
         // ===== DETEKSI MACET: status yang sama terlalu lama -> pulihkan bertahap, lalu gagalkan agar diulang =====
-        if (status !== lastStatus) { lastStatus = status; sameSince = Date.now(); }
+        const statusChanged = status !== lastStatus;
+        if (statusChanged) { lastStatus = status; sameSince = Date.now(); }
         if (['NEED_TYPING', 'NEED_LOCATION', 'NEED_PHOTOS', 'PHOTO_PREVIEW', 'PRICE_RETRY', 'VERIFY_LOCATION', 'PHOTO_RETRY_2', 'PHOTO_RETRY_3'].indexOf(status) > -1) sameSince = Date.now(); // status aksi: sedang bekerja, bukan macet
         const stalledMs = Date.now() - sameSince;
         try {
@@ -4143,6 +4263,7 @@
             }
           }
           if (status === 'NEED_PHOTOS') {
+            if (!photoUploadStarted) log(`[photo-diag v1] start count=${photos.length}`);
             if (photoUploadStarted) {
               // R-45.4 fix 1 (jalur 3 T1): NEED_PHOTOS dua kali dalam satu percobaan
               // = percobaan kirim sudah berjalan (mis. skrip pemindah fase
@@ -4161,10 +4282,20 @@
             if (!photoStart.ok) { photoFailReason = photoStart.reason; result = 'GAGAL: foto'; break; }
           }
           // R-45.4-T1 audit Stage D: transisi status mesin fase foto kini terlihat di log.
-          if (status === 'WAITING_UPLOAD' && status !== lastStatus) log('📤 Foto: unggah berjalan (menunggu pratinjau stabil)…');
-          if (status === 'PHOTO_RETRY_2' && status !== lastStatus) log('📤 Foto: fase state → assign2 (fallback #2 diaktifkan mesin fase)');
-          if (status === 'PHOTO_RETRY_3' && status !== lastStatus) log('📤 Foto: fase state → drop3 (fallback #3 diaktifkan mesin fase)');
-          if (status === 'PHOTO_VERIFIED' && status !== lastStatus) log('📤 Foto: pratinjau terverifikasi');
+          if (status === 'WAITING_UPLOAD' && statusChanged) log('📤 Foto: unggah berjalan (menunggu pratinjau stabil)…');
+          if (status === 'PHOTO_RETRY_2' && statusChanged) log('📤 Foto: fase state → assign2 (fallback #2 diaktifkan mesin fase)');
+          if (status === 'PHOTO_RETRY_3' && statusChanged) log('📤 Foto: fase state → drop3 (fallback #3 diaktifkan mesin fase)');
+          if ((status === 'PHOTO_VERIFIED' || status === 'PHOTO_FAILED') && statusChanged) {
+            const evidence = await safeExec(wv, `(() => {
+              const state = window.__marketplacePhoto;
+              const input = state?.inputs?.[0];
+              return state ? { connected: Boolean(input?.isConnected), files: input?.isConnected ? input.files?.length : null,
+                assigned: state.assignedFileCount, previews: state.previewNew, expected: state.expected } : null;
+            })()`, 4000);
+            const number = value => Number.isSafeInteger(value) ? value : '?';
+            log(`[photo-diag v1] preview=${status === 'PHOTO_VERIFIED' ? 'verified' : 'timeout'} new=${number(evidence?.previews)} expected=${number(evidence?.expected)} input=${evidence ? Number(evidence.connected === true) : '?'} files=${number(evidence?.files)} assigned=${number(evidence?.assigned)}`);
+            if (status === 'PHOTO_VERIFIED') log('📤 Foto: pratinjau terverifikasi');
+          }
           if (status === 'PHOTO_PREVIEW') {
             if (Date.now() - lastSaveClick > 3000) {
               lastSaveClick = Date.now();
@@ -4416,8 +4547,9 @@
           if (marketplaceQueueView(groupId, id) !== view) return 'view-unavailable';
           if (view.__domReady && view.getURL() === url.href) {
             if (status === 'login') return 'login-required';
-            if (status === 'ready' && /^\/marketplace(?:\/|$)/.test(url.pathname)) return 'ready';
-            if (status === 'missing' || status === 'ready') return 'view-unavailable';
+            // postOneListing opens Marketplace on the verified account view.
+            if (status === 'ready') return 'ready';
+            if (status === 'missing') return 'view-unavailable';
           }
         }
         await sleep(250);
@@ -5746,7 +5878,10 @@
       excelBaseDir = '';
       currentExcelIndex = 0;
       const modeEl = document.getElementById('excel-mode');
-      if (modeEl && rows.length > 1 && modeEl.value === 'manual') modeEl.value = 'all';
+      if (modeEl) {
+        if (rows.length === 1) modeEl.value = 'manual';
+        else if (modeEl.value === 'manual') modeEl.value = 'all';
+      }
       applyExcelRow(0);
     };
 

@@ -37,4 +37,11 @@ function stopPreview(server) {
   server.closeAllConnections();
 }
 
+if (require.main === module) {
+  startPreview({ warn: (message) => {
+    console.error(message.replace(' Electron continues.', ''));
+    process.exitCode = 1;
+  } });
+}
+
 module.exports = { startPreview, stopPreview };

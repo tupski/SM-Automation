@@ -8,10 +8,25 @@
   <title>Marketplace listings · SM Automation preview</title>
 </head>
 <body>
-  <header>SM Automation <strong>Synthetic preview</strong></header>
+  <aside class="sidebar" aria-label="SMM Automation">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">f</span>
+      <div><strong>SMM Automation</strong><small>Synthetic preview</small></div>
+    </div>
+    <nav aria-label="Workspace">
+      <a href="#listing-heading">Data Listing</a>
+      <a href="#browser-heading">Layar Browser</a>
+    </nav>
+  </aside>
   <main>
-    <h1>Marketplace listings</h1>
-    <p>Edit fictional listings. Changes and photos stay in this tab and reset on reload.</p>
+    <header class="workspace-header">
+      <h1>Facebook Marketplace</h1>
+      <span>Local simulation</span>
+    </header>
+    <div class="workspace">
+    <div class="listing-pane">
+    <h2 id="listing-heading" tabindex="-1">Data Listing</h2>
+    <p>Edit fictional listings. Changes and photos reset on reload.</p>
     <noscript><p>Enable JavaScript to view and edit the samples.</p></noscript>
     <p id="status" role="status"></p>
     <section id="listings" aria-label="Sample listings"></section>
@@ -40,6 +55,20 @@
         <button id="cancel" type="button">Cancel</button>
       </div>
     </form>
+    </div>
+    <section class="browser-pane" aria-labelledby="browser-heading">
+      <header class="browser-header">
+        <h2 id="browser-heading" tabindex="-1">Layar Browser</h2>
+        <span>Simulation</span>
+      </header>
+      <p>Run a saved listing to see the simulated browser steps. The run ends at review.</p>
+      <p id="simulation-state">Ready</p>
+      <div class="activity" role="log" aria-labelledby="activity-heading" tabindex="0">
+        <h3 id="activity-heading">Browser activity</h3>
+        <ol id="activity-entries"></ol>
+      </div>
+    </section>
+    </div>
   </main>
 </body>
 </html>

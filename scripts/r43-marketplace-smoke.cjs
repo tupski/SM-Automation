@@ -264,6 +264,51 @@ async function runElectron() {
       })()`);
     }));
     assert.deepEqual(uploaded, [['r44-0.png', 44], ['r44-1.png', 44]]);
-    finish(null, { windows, fixtureResult, uploaded, visits: Object.fromEntries(visits) });
+    const portalFile = path.join(profile, 'portal.png');
+    fs.writeFileSync(portalFile, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=', 'base64'));
+    const portalHtml = `<main><div><div><div><div><div><div><section><button type="button">Tambahkan foto</button><div id="previews"></div></section></div></div></div></div></div></div></main><aside><input type="file" accept="image/*" multiple></aside><script>
+      const input = document.querySelector('input');
+      window.events = [];
+      for (const type of ['input', 'change']) input.addEventListener(type, event => {
+        window.events.push({ type, trusted: event.isTrusted, files: input.files.length });
+        if (type === 'change' && input.files.length) {
+          const image = document.createElement('img');
+          image.src = URL.createObjectURL(input.files[0]);
+          document.querySelector('#previews').append(image);
+        }
+      });
+    </script>`;
+    const portal = await main.webContents.executeJavaScript(`(async () => {
+      const guest = document.createElement('webview');
+      guest.style.cssText = 'position:fixed;inset:0;width:400px;height:240px;z-index:999999';
+      const ready = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Portal guest load timed out')), 5000);
+        guest.addEventListener('did-finish-load', () => { clearTimeout(timeout); resolve(); }, { once: true });
+      });
+      guest.src = ${serializeForScript('data:text/html;charset=utf-8,' + encodeURIComponent(portalHtml))};
+      document.body.append(guest);
+      try {
+        await ready;
+        const lines = [];
+        const started = await startMarketplacePhotoUpload(guest, ${serializeForScript([{ name: 'portal.png', path: portalFile }])}, line => lines.push(line));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        const observed = await safeExec(guest, '({ events: window.events, previews: document.querySelectorAll("#previews img").length, phase: window.__marketplacePhoto?.phase, areaPreviews: window.__marketplacePhoto?.area.querySelectorAll("img").length })');
+        const probe = '(() => { const photoPreviewSnapshot = ' + photoPreviewSnapshot.toString() + '; return (' + marketplacePhotoStatus.toString() + ')(window.__marketplacePhoto, Date.now()); })()';
+        const firstStatus = await safeExec(guest, probe);
+        await new Promise(resolve => setTimeout(resolve, 3100));
+        const finalStatus = await safeExec(guest, probe);
+        return { started, lines: lines.filter(line => line.startsWith('[photo-diag v1]')), observed, firstStatus, finalStatus };
+      } finally { guest.remove(); }
+    })()`);
+    assert.equal(portal.started, true);
+    assert.match(portal.lines[0], /route=cdp kind=addphoto direct=no-live-form-dialog portal=1 scope=0 input=1/);
+    assert.match(portal.lines[1], /cdp delivery=sent/);
+    assert.equal(portal.observed.phase, 'sent');
+    assert.deepEqual(portal.observed.events.map(event => [event.type, event.trusted, event.files]), [['input', true, 1], ['change', true, 1]]);
+    assert.equal(portal.observed.previews, 1);
+    assert.equal(portal.observed.areaPreviews, 1);
+    assert.equal(portal.firstStatus, 'WAITING_UPLOAD');
+    assert.equal(portal.finalStatus, 'PHOTO_VERIFIED');
+    finish(null, { windows, fixtureResult, uploaded, portal, visits: Object.fromEntries(visits) });
   }).catch(finish);
 }

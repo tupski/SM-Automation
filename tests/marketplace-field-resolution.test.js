@@ -12,7 +12,8 @@ const queueSource = app.slice(routingStart, app.indexOf('      const run = { can
 const loaderStart = app.indexOf('    window.smLoadRowsToMarketplace =');
 const loaderSource = app.slice(loaderStart, app.indexOf('    window.smLoadRowsToCarousell =', loaderStart));
 
-async function queueListing(ids, currentIds, laterIds = []) {
+async function queueListing(ids, currentIds, laterIds = [], initialMode = 'manual') {
+  const mode = { value: initialMode };
   const accounts = currentIds.map(id => ({ id }));
   const alerts = [];
   const jobs = [];
@@ -23,18 +24,24 @@ async function queueListing(ids, currentIds, laterIds = []) {
     applyExcelRow() {}, stripPlus: value => value,
     document: {
       querySelectorAll: selector => accounts.filter(account => selector === '#wv-' + account.id),
-      getElementById: id => id === 'grid' ? { contains: account => accounts.includes(account) } : { value: '1000' }
+      getElementById: id => id === 'excel-mode' ? mode : id === 'grid' ? { contains: account => accounts.includes(account) } : { value: '1000' }
     },
-    getExcelMode: () => 'manual', readMarketplacePhotos: async () => [], getSpeed: () => 1,
+    getExcelMode: () => mode.value, readMarketplacePhotos: async () => [], getSpeed: () => 1,
     alert: message => alerts.push(message),
     handoff: (selected, queues) => selected.forEach((account, i) => queues[i].forEach(job => jobs.push([account.id, job.data.title])))
   });
   vm.runInContext(queueSource + loaderSource, context);
-  context.window.smLoadRowsToMarketplace([{ facebookTargetAccountIds: ids }]);
+  context.window.smLoadRowsToMarketplace([{ title: 'Saved listing', price: '2000', facebookTargetAccountIds: ids }]);
   accounts.push(...laterIds.map(id => ({ id })));
   await vm.runInContext('postToAllBrowsers()', context);
   return { alerts, jobs };
 }
+
+test('a single listing resets old split mode and queues current form values on each target', async () => {
+  const result = await queueListing(['a', 'b'], ['a', 'b'], [], 'split');
+  assert.deepEqual(result.alerts, []);
+  assert.deepEqual(result.jobs, [['a', '1000'], ['b', '1000']]);
+});
 
 test('Marketplace queue rejects explicit empty snapshots and missing cross-group targets', async () => {
   const empty = await queueListing([], ['current']);
@@ -142,6 +149,15 @@ test('Marketplace queue loads one unloaded cross-group view and shares concurren
   assert.deepEqual(fixture.calls, [
     ['g2', true], ['g2', 'b', 'Synthetic', 'persist:fb_session_static_b'], ['g2', false]
   ]);
+});
+
+test('Marketplace queue accepts the selected signed-in Facebook view from the feed', async () => {
+  const fixture = routingFixture();
+  const [selected] = fixture.select(['b']);
+  fixture.views.b.url = 'https://m.facebook.com/';
+  assert.equal(await fixture.send(selected), 'finished');
+  fixture.views.b.url = 'https://example.test/';
+  assert.equal(await fixture.send(selected), 'view-unavailable');
 });
 
 test('Marketplace queue reports login and detached views before job handoff', async () => {
