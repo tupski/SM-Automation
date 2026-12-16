@@ -343,7 +343,18 @@
       row.className = 'bg-slate-800/60 p-2 rounded-lg border border-slate-700';
       row.innerHTML = `
         <div class="flex items-center justify-between gap-2"><span class="text-[11px] text-slate-300 font-semibold leading-tight"><i class="fa-solid fa-up-right-from-square mr-1 text-violet-300"></i> Mode Pop-out Jendela</span><button type="button" id="popout-switch" class="led-switch" onclick="togglePopoutMode()" title="Pop-out ON / OFF"></button></div>
-        <p id="popout-hint" class="text-[10px] text-slate-500 mt-1 leading-snug"></p>`;
+        <p id="popout-hint" class="text-[10px] text-slate-500 mt-1 leading-snug"></p>
+        <button id="totp-local-menu" type="button" class="mt-2 w-full rounded bg-slate-700 px-2 py-1 text-left text-xs font-semibold text-white hover:bg-slate-600" hidden>TOTP</button>`;
+      const totpMenu = row.querySelector('#totp-local-menu');
+      if (!POPOUT && window.smTotp?.openLocal) {
+        totpMenu.hidden = false;
+        totpMenu.addEventListener('click', async () => {
+          try {
+            if (await window.smTotp.openLocal()) return;
+          } catch (_) {}
+          alert('Jendela TOTP tidak dapat dibuka.');
+        });
+      }
       anchor.insertAdjacentElement('afterend', row);
       popoutRefreshUi(); fbRenderBar(); popoutApplyChrome();
     }

@@ -4,15 +4,41 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Kode TOTP Lokal</title>
 <style>
-  body { font: 16px system-ui, sans-serif; margin: 20px; }
-  #code { display: block; font: bold 32px monospace; }
-  button { padding: 6px 12px; }
+  :root { color-scheme: dark; background: #0f172a; color: #f1f5f9; font: 14px system-ui, sans-serif; }
+  body { margin: 16px; }
+  main { padding: 14px; border: 1px solid #334155; border-radius: 12px; }
+  label { display: block; margin-bottom: 6px; font-weight: 600; }
+  .secret-field { position: relative; margin-bottom: 8px; }
+  input { box-sizing: border-box; width: 100%; height: 38px; padding: 0 10px; border: 1px solid #475569; border-radius: 8px; background: #020617; color: inherit; font: 14px monospace; }
+  input:read-only { padding-right: 88px; color: #cbd5e1; }
+  #reset { position: absolute; inset: 2px 2px 2px auto; }
+  button { min-height: 32px; padding: 4px 10px; border: 1px solid transparent; border-radius: 8px; background: #334155; color: #fff; font: inherit; font-weight: 600; }
+  button:hover:enabled { background: #475569; }
+  #generate { background: #1d4ed8; }
+  #generate:hover:enabled { background: #2563eb; }
+  button:disabled { opacity: .55; }
+  :focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+  .otp { margin: 10px 0; padding: 8px 10px; border-radius: 8px; background: #020617; }
+  #code { display: block; font: bold 28px monospace; letter-spacing: .12em; }
+  #countdown { margin: 3px 0 0; color: #cbd5e1; font-size: 12px; }
+  #countdown:empty, #status:empty { display: none; }
+  #status { margin: 6px 0 0; color: #cbd5e1; font-size: 12px; }
 </style>
 <main>
-  <strong id="code" aria-label="Kode TOTP">------</strong>
-  <p id="countdown">Memuat kode…</p>
+  <form id="manual" autocomplete="off" hidden>
+    <label for="secret">2FA Secret Key</label>
+    <div class="secret-field">
+      <input id="secret" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256" required>
+      <button id="reset" type="button" aria-label="Ganti 2FA Secret Key" hidden>Ganti</button>
+    </div>
+    <button id="generate" type="submit">Dapatkan OTP</button>
+  </form>
+  <div class="otp">
+    <strong id="code" aria-label="Kode TOTP">------</strong>
+    <p id="countdown">Memuat kode…</p>
+  </div>
   <button id="copy" type="button" disabled>Salin kode</button>
   <button id="close" type="button" autofocus>Tutup</button>
-  <span id="status" role="status"></span>
+  <p id="status" role="status"></p>
 </main>
 </html>

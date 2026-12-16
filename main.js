@@ -193,8 +193,11 @@ function cleanupOrphanTotpFiles() {
 
 function openTotpWindow(secret) {
   if (totpWindow) totpWindow.destroy();
+  const manual = secret === undefined;
   const window = new BrowserWindow({
-    parent: mainWindow, modal: true, show: false, width: 360, height: 220,
+    parent: mainWindow, modal: !manual, alwaysOnTop: manual,
+    show: false, width: 400, height: manual ? 350 : 220,
+    backgroundColor: '#0f172a',
     resizable: false, autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'modules', 'totp-window.cjs'),
@@ -217,15 +220,47 @@ function openTotpWindow(secret) {
   });
 }
 
+function isTrustedTotpDisplay(event) {
+  const expectedUrl = require('node:url').pathToFileURL(path.join(__dirname, 'modules', 'totp-window.html')).href;
+  if (!totpWindow || event.sender !== totpWindow.webContents || !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame) return false;
+  return matchesTrustedFileUrl(event.senderFrame.url, expectedUrl);
+}
+
 function registerTotpIpc() {
   const enrollment = require('./modules/totp-enrollment-main.cjs')({ ipcMain, BrowserWindow, safeStorage, session: require('electron').session, getParent() { return mainWindow; }, rejectUntrustedTotpSender, getTotpPaths, pendingTotpFiles, discardPendingTotp });
+  let manualWindow;
+  ipcMain.handle('sm-totp:open-local', event => {
+    if (rejectUntrustedTotpSender(event)) return false;
+    openTotpWindow();
+    manualWindow = totpWindow;
+    manualWindow.once('closed', () => { manualWindow = undefined; });
+    return true;
+  });
+  ipcMain.handle('sm-totp:reset-local', event => {
+    if (!isTrustedTotpDisplay(event) || totpWindow !== manualWindow) return false;
+    totpSecret = undefined;
+    return true;
+  });
+  ipcMain.handle('sm-totp:submit-local', (event, formatted) => {
+    if (!isTrustedTotpDisplay(event) || totpWindow !== manualWindow || totpSecret !== undefined || typeof formatted !== 'string' ||
+        formatted.length > 159 || !/^[A-Z2-7]{4}(?: [A-Z2-7]{4})*(?: [A-Z2-7]{1,3})?$/.test(formatted)) return false;
+    const secret = formatted.replace(/ /g, '');
+    if (secret.length < 16 || secret.length > 128) return false;
+    totpSecret = secret;
+    return true;
+  });
   ipcMain.handle('sm-totp:display', (event, copy) => {
-    if (!totpWindow || event.sender !== totpWindow.webContents ||
-        event.senderFrame !== event.sender.mainFrame) return null;
+    if (!isTrustedTotpDisplay(event)) return null;
+    if (!totpSecret) return { manual: true };
     const now = Date.now();
     const code = generateTotp(totpSecret, now);
-    if (copy === true) clipboard.writeText(code);
-    return { code, seconds: Math.ceil((30000 - now % 30000) / 1000) };
+    const result = { code, seconds: Math.ceil((30000 - now % 30000) / 1000) };
+    if (copy === true) {
+      clipboard.writeText(code);
+      if (totpWindow === manualWindow && clipboard.readText() !== code) result.copyFailed = true;
+    }
+    return result;
   });
   ipcMain.on('sm-totp:code', (event, payload) => {
     if (rejectUntrustedTotpSender(event)) { event.returnValue = { ok: false, error: 'Untrusted TOTP sender.' }; return; }

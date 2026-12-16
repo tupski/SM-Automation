@@ -37,6 +37,86 @@ async function run() {
     if (!contents.mainFrame?.url.startsWith('file:')) return false;
     return js('!!window.SMWorkspace && !!window.smTotp').catch(() => false);
   });
+  if (phase === 'totp-local') {
+    await until(() => js("document.querySelector('#totp-local-menu')?.hidden === false"));
+    await js("document.querySelector('#totp-local-menu').click()");
+    const popup = await until(() => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/totp-window.html')));
+    const runPopup = source => popup.webContents.executeJavaScript(source);
+    await until(() => popup.isVisible());
+    await until(() => runPopup("document.querySelector('#manual').hidden === false"));
+    assert.equal(popup.isModal(), false);
+    assert.equal(popup.isAlwaysOnTop(), true);
+    await js(`window.mainInputReceived = false;
+      window.addEventListener('keydown', event => {
+        if (event.isTrusted && event.key === 'F8') window.mainInputReceived = true;
+      }, { once: true });`);
+    main.focus();
+    main.webContents.focus();
+    await until(() => main.isFocused());
+    main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F8' });
+    main.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F8' });
+    await until(() => js('window.mainInputReceived'));
+    assert.ok(popup.isVisible() && popup.isAlwaysOnTop());
+    report('Manual BrowserWindow is non-modal and always on top. Main received trusted input while popup stayed visible.');
+    const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    const read = () => runPopup("document.querySelector('#code').textContent");
+    const now = Date.now;
+    const formats = clipboard.availableFormats();
+    assert.ok(formats.every(format => format === 'text/plain'), 'Clipboard has formats that cannot be safely restored: ' + formats.join(', '));
+    const previousText = clipboard.readText();
+    const expectedCopy = generateTotp(secret, 60000);
+    assert.ok(previousText !== expectedCopy, 'Clipboard already matches the synthetic test value');
+    assert.equal(await runPopup("document.querySelector('#secret').type"), 'text');
+    try {
+      Date.now = () => 59999;
+      await runPopup(`document.querySelector('#secret').value = ${JSON.stringify('2FA: ' + secret.toLowerCase())}; document.querySelector('#generate').click();`);
+      await until(async () => (await read()) === generateTotp(secret, 59999));
+      assert.match(await runPopup("document.querySelector('#countdown').textContent"), / 1 detik$/);
+      await runPopup("document.querySelector('#copy').click()");
+      assert.ok(clipboard.readText() === previousText, 'Untrusted click changed clipboard');
+      Date.now = () => 60000;
+      const point = await runPopup(`(() => {
+        const rect = document.querySelector('#copy').getBoundingClientRect();
+        return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+      })()`);
+      popup.focus();
+      popup.webContents.focus();
+      popup.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point });
+      popup.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point });
+      await until(() => clipboard.readText() === expectedCopy);
+      await until(() => runPopup("document.querySelector('#status').textContent === 'Kode disalin.'"));
+      report('Native click reached Windows clipboard and displayed confirmation.');
+      await until(async () => (await read()) === generateTotp(secret, 60000));
+      assert.match(await runPopup("document.querySelector('#countdown').textContent"), / 30 detik$/);
+      Date.now = () => 90000;
+      await until(async () => (await read()) === generateTotp(secret, 90000));
+      assert.ok(clipboard.readText() === expectedCopy, 'Automatic refresh changed clipboard');
+      assert.deepEqual(await runPopup(`(() => {
+        const field = document.querySelector('#secret');
+        return [field.value, field.type, field.readOnly, document.querySelector('#reset').hidden,
+          getComputedStyle(document.documentElement).backgroundColor];
+      })()`), [secret.match(/.{4}/g).join(' '), 'text', true, false, 'rgb(15, 23, 42)']);
+      await runPopup("document.querySelector('#reset').click()");
+      await until(() => runPopup(`(() => {
+        const field = document.querySelector('#secret');
+        return field.value === '' && !field.readOnly && document.activeElement === field &&
+          document.querySelector('#code').textContent === '------' &&
+          document.querySelector('#countdown').textContent === '' && document.querySelector('#copy').disabled;
+      })()`));
+      await sleep(1100);
+      assert.equal(await read(), '------');
+      assert.ok(!fs.existsSync(path.join(profile, 'totp')));
+      assert.ok(logs.every(line => !line.replace(/\s/g, '').toUpperCase().includes(secret)));
+    } finally {
+      Date.now = now;
+      if (clipboard.readText() === expectedCopy) {
+        if (formats.length) clipboard.writeText(previousText);
+        else clipboard.clear();
+        assert.ok(clipboard.readText() === previousText, 'Clipboard restoration failed');
+      }
+    }
+    return;
+  }
   const state = () => js(`({ listings: SMListingStore.getAll(), media: SMMediaStore.getAll().map(({id}) => id) })`);
   if (phase === 'picker') {
     await js(`SMWorkspace.setWorkspaceView('listings'); SMWorkspace.openListingModal();

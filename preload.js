@@ -18,6 +18,9 @@ expose('smMediaStorage', {
 });
 
 expose('smTotp', {
+  openLocal() {
+    return ipcRenderer.invoke('sm-totp:open-local');
+  },
   enroll(accountId, mode) {
     return ipcRenderer.invoke('sm-totp:enroll', { accountId, mode });
   },

@@ -32,9 +32,10 @@ for (const document of ['index.html', 'modules/totp-enrollment.html']) {
   });
 }
 
-function loadMain({ encryptionAvailable = true } = {}) {
+function loadMain({ encryptionAvailable = true, clipboardReadFails = false } = {}) {
   const handlers = new Map();
   const listeners = new Map();
+  const clipboardWrites = [];
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-totp-test-'));
   let child;
   const webContents = Object.assign(new EventEmitter(), { mainFrame: { url: require('node:url').pathToFileURL(path.resolve(__dirname, '..', 'index.html')).href } });
@@ -47,7 +48,10 @@ function loadMain({ encryptionAvailable = true } = {}) {
       async loadFile(file) { this.webContents.mainFrame = { url: require('node:url').pathToFileURL(file).href }; }
       isDestroyed() { return !!this.closed; }
       destroy() { this.closed = true; this.emit('closed'); }
-    }, clipboard: { writeText() {} },
+    }, clipboard: {
+      writeText: text => clipboardWrites.push(text),
+      readText: () => clipboardReadFails ? '' : clipboardWrites.at(-1) ?? '',
+    },
     ipcMain: {
       handle: (channel, fn) => handlers.set(channel, fn),
       on: (channel, fn) => listeners.set(channel, fn)
@@ -74,7 +78,7 @@ function loadMain({ encryptionAvailable = true } = {}) {
     main.setMainWindowForTests(mainWindow);
     main.registerTotpIpc();
     return {
-      handlers, listeners, userData, get child() { return child; },
+      handlers, listeners, userData, clipboardWrites, get child() { return child; },
       event: () => ({ sender: webContents, senderFrame: webContents.mainFrame }),
       invalidEvent: () => ({ sender: {}, senderFrame: {} }),
       dispose() {
@@ -86,6 +90,81 @@ function loadMain({ encryptionAvailable = true } = {}) {
     };
   } finally { Module._load = originalLoad; }
 }
+
+test('popup normalizes optional prefixes, preserves longer keys and rejects invalid characters', () => {
+  const source = fs.readFileSync(require.resolve('../modules/totp-window.cjs'), 'utf8');
+  const context = { require: () => ({}), window: { addEventListener() {} } };
+  vm.runInNewContext(source, context);
+  const expected = 'JBSW Y3DP EHPK 3PXP';
+  for (const value of ['2FA: jbswy3dpehpk3pxp', '2FA jbsw y3dp ehpk 3pxp', 'jbswy3dpehpk3pxp']) {
+    assert.equal(context.formatSecret(value), expected);
+  }
+  assert.equal(context.formatSecret('a'.repeat(128)), Array(32).fill('AAAA').join(' '));
+  assert.equal(context.formatSecret('2fa' + expected), '2FAJ BSWY 3DPE HPK3 PXP');
+  for (const invalid of [expected + '!', expected + '=', expected + '0', expected + 'ß', 'a'.repeat(129)]) {
+    assert.equal(context.formatSecret(invalid), null);
+  }
+});
+
+test('local popup only accepts its trusted main frame and rolls over on system time', async () => {
+  const app = loadMain({ encryptionAvailable: false });
+  const openLocal = app.handlers.get('sm-totp:open-local');
+  const submit = app.handlers.get('sm-totp:submit-local');
+  const display = app.handlers.get('sm-totp:display');
+  const reset = app.handlers.get('sm-totp:reset-local');
+  const originalNow = Date.now;
+  try {
+    assert.equal(await openLocal(app.invalidEvent()), false);
+    assert.equal(await openLocal(app.event()), true);
+    assert.equal(app.child.options.webPreferences.sandbox, true);
+    const sender = app.child.webContents;
+    const event = { sender, senderFrame: sender.mainFrame };
+    const secret = 'GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ';
+    assert.deepEqual(await display(event), { manual: true });
+    assert.equal(await submit(app.event(), secret), false);
+    assert.equal(await submit({ ...event, senderFrame: { ...event.senderFrame } }, secret), false);
+    const url = event.senderFrame.url;
+    event.senderFrame.url += '#unexpected';
+    assert.equal(await submit(event, secret), false);
+    assert.equal(await display(event), null);
+    event.senderFrame.url = flipDriveCase(url);
+    assert.equal(await submit(event, secret + '!'), false);
+    assert.equal(await submit(event, secret), true);
+    Date.now = () => 59999;
+    assert.deepEqual(await display(event), { code: '287082', seconds: 1 });
+    Date.now = () => 60000;
+    assert.deepEqual(await display(event, 'arbitrary text'), { code: '359152', seconds: 30 });
+    assert.equal(await display(app.event(), true), null);
+    assert.deepEqual(app.clipboardWrites, []);
+    assert.deepEqual(await display(event, true), { code: '359152', seconds: 30 });
+    assert.deepEqual(app.clipboardWrites, ['359152']);
+    assert.equal(await submit(event, secret), false);
+    assert.equal(await reset(app.event()), false);
+    assert.equal(await reset(event), true);
+    assert.deepEqual(await display(event, true), { manual: true });
+    assert.deepEqual(app.clipboardWrites, ['359152']);
+    assert.equal(await submit(event, 'JBSW Y3DP EHPK 3PXP'), true);
+    assert.deepEqual(fs.readdirSync(app.userData), []);
+    app.child.destroy();
+    assert.equal(await display(event), null);
+    await openLocal(app.event());
+    const reopened = app.child.webContents;
+    assert.deepEqual(await display({ sender: reopened, senderFrame: reopened.mainFrame }), { manual: true });
+  } finally { Date.now = originalNow; app.dispose(); }
+});
+
+test('manual clipboard failure preserves the current display and reports failure', async () => {
+  const app = loadMain({ clipboardReadFails: true });
+  try {
+    await app.handlers.get('sm-totp:open-local')(app.event());
+    const sender = app.child.webContents;
+    const event = { sender, senderFrame: sender.mainFrame };
+    assert.equal(await app.handlers.get('sm-totp:submit-local')(event, 'JBSW Y3DP EHPK 3PXP'), true);
+    const result = await app.handlers.get('sm-totp:display')(event, true);
+    assert.equal(result.copyFailed, true);
+    assert.ok(/^\d{6}$/.test(result.code));
+  } finally { app.dispose(); }
+});
 
 const activePath = (userData, accountId) => path.join(userData, 'totp', `${accountId}.enc`);
 
