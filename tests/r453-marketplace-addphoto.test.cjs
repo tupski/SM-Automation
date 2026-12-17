@@ -135,7 +135,7 @@ function makePageBox({ controlVisible = null, census = null, controlText, contro
   });
   return {
     evalScript: script => { state.evalCount++; return vm.runInContext(script, ctx); },
-    state, window: windowObj, control
+    state, window: windowObj, control, document: doc
   };
 }
 
@@ -188,6 +188,45 @@ async function runEnsure(fixtureHost, tag, count = 1) {
 
 const failDetail = result => `hasil=${JSON.stringify(result)}\nlog:\n${LOGS.join('\n')}`;
 
+test('named photo popup opens once and uses one armed upload click', async () => {
+  const page = makePageBox();
+  const dialog = {
+    getBoundingClientRect: () => ({ width: 100, height: 100 }),
+    getAttribute: name => name === 'aria-label' ? 'Tambahkan Foto' : null,
+    closest: () => null, isConnected: true,
+    querySelectorAll: selector => selector.startsWith('button') ? [upload] : []
+  };
+  const upload = makePhotoControl({ text: 'Unggah Foto', dialog });
+  const query = page.document.querySelectorAll;
+  page.document.querySelectorAll = selector => selector === 'dialog, [role="dialog"]' && page.state.clicked ? [dialog] : query(selector);
+  const fixture = makeHost(page);
+  const result = await runEnsure(fixture.host, 'named-popup');
+  assert.equal(result.ok, true, failDetail(result));
+  assert.equal(fixture.clicks(), 2);
+  assert.equal(page.window.__marketplacePhoto.control, upload);
+  assert.equal(page.window.__marketplacePhoto.phase, 'armed');
+});
+
+test('named photo popup scopes upload resolution and blocks missing controls', () => {
+  const page = makePageBox();
+  const dialog = {
+    getBoundingClientRect: () => ({ width: 100, height: 100 }),
+    getAttribute: name => name === 'aria-label' ? 'Tambahkan Foto' : null,
+    closest: () => null,
+    querySelectorAll: selector => selector.startsWith('button') ? [upload] : []
+  };
+  const upload = makePhotoControl({ text: 'Unggah Foto', dialog });
+  const host = vm.createContext({
+    document: { querySelectorAll: selector => selector === 'dialog, [role="dialog"]' ? [dialog] : [page.control] },
+    getComputedStyle: () => ({ visibility: 'visible' })
+  });
+  const resolve = vm.runInContext(app.slice(app.indexOf('    function marketplaceControl('), app.indexOf('    function buildCenterScript(')) + '\nmarketplaceControl', host);
+  assert.equal(resolve('unggah').el, upload);
+  dialog.querySelectorAll = () => [];
+  assert.equal(resolve('unggah').el, null);
+  assert.equal(resolve('unggah').photoDialog, true);
+});
+
 // ==== Skenario A: tombol terlihat, input belum tersedia; re-resolusi terbatas ====
 test('R-45.3 A: input muncul terlambat; gerbang mengklik sekali lalu asosiasi portal', async () => {
   resetLogs();
@@ -228,7 +267,7 @@ test('R-45.3 B: input avatar tetap di luar cakupan; alasan sama seperti pra-perb
   assert.equal(result.reason, 'photo-input-not-found');
   // Perilaku klik gerbang sama seperti pra-perbaikan (dialog tidak terbuka):
   // 4 klik dalam 20 detik virtual (t=0s, 5.2s, 10.4s, 15.6s; jeda klik 4 detik).
-  assert.equal(fixture.clicks(), 4);
+  assert.equal(fixture.clicks(), 1);
   // Tidak ada persiapan/kirim: start tidak pernah berjalan tanpa target.
   assert.ok(!fixture.events.includes('prepare'));
   assert.ok(!fixture.events.includes('inject'));
@@ -454,7 +493,7 @@ test('R-45.3 I: tanpa target terverifikasi, tidak ada assign atau kirim berkas',
   assert.ok(!fixture.events.includes('prepare'));
   assert.ok(!fixture.events.includes('inject'));
   assert.ok(!fixture.events.includes('cdp'));
-  assert.equal(fixture.clicks(), 4);
+  assert.equal(fixture.clicks(), 1);
 });
 
 // ==== R-45.3-T2 #4 (reconsciliation assoc): BUG SUDAH DIPERBAIKI (T2b) ====

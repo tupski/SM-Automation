@@ -9,16 +9,16 @@ const os = require('node:os');
 const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
 const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
 
-function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, single = false, previewLimit = Infinity, eventPreview = false } = {}) {
+function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, single = false, previewLimit = Infinity, eventPreview = false, cdpOnly = false, nestedPreview = false } = {}) {
   let now = 10000;
   const images = [];
   const fileInputs = [];
   const control = {
     getAttribute: () => null,
     querySelectorAll: selector => selector === 'input[type="file"]' ? fileInputs : [],
-    contains: () => false,
+    contains: image => nestedPreview && images.includes(image),
     isConnected: true,
-    closest: selector => selector === 'label' ? unrelated ? null : { control: input } : selector === 'form,[role="dialog"]' ? scope : area,
+    closest: selector => selector === 'label' ? unrelated ? null : { control: input } : selector === 'form,[role="dialog"]' ? (cdpOnly ? null : scope) : area,
     dispatchEvent: event => { controlEvents.push(event.type); return true; }
   };
   const input = { type: 'file', accept: 'image/*', multiple: !single, files: [], isConnected: true,
@@ -43,6 +43,7 @@ function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, sin
   if (twoInputs) fileInputs.push(input, { type: 'file', accept: 'image/*', multiple: true, files: [], isConnected: true });
   const clock = { now: () => now };
   const page = vm.createContext({ document, window: {}, Date: clock, File: require('node:buffer').File, atob,
+    getComputedStyle: image => ({ visibility: image.visibility }),
     Event: class { constructor(type, options = {}) { this.type = type; this.bubbles = options.bubbles; } },
     DataTransfer: class { constructor() { const files = []; this.items = { add: file => files.push(file) }; this.files = files; } },
     DragEvent: class { constructor(type, options = {}) { this.type = type; this.dataTransfer = options.dataTransfer; this.bubbles = options.bubbles; this.cancelable = options.cancelable; } } });
@@ -57,6 +58,7 @@ function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, sin
     sleep: async delay => { now += delay; },
     uploadPhotosViaCdp: async (_, batch) => {
       calls++;
+      if (cdpOnly) input.files = batch;
       if (!single) return cdp;
       assert.equal(batch.length, 1);
       if (calls <= previewLimit) add(images, `blob:photo-${calls}`);
@@ -67,11 +69,14 @@ function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, sin
   });
   document.control = control;
   vm.runInContext(app.slice(app.indexOf('    function resolvePhotoTarget('), app.indexOf('    // ===== SKRIP DI DALAM HALAMAN')), host);
-  const add = (list, src) => list.push({ currentSrc: src, complete: true, naturalWidth: 1, getClientRects: () => [1] });
+  const add = (list, src, visibility = 'visible') => {
+    list.push({ currentSrc: src, complete: true, naturalWidth: 1, getClientRects: () => [1], visibility });
+  };
   const photos = count => Array.from({ length: count }, () => ({ name: 'f.png', data: 'data:image/png;base64,AA==' }));
   return {
     start: count => host.startMarketplacePhotoUpload({}, photos(count)),
     state: () => page.window.__marketplacePhoto,
+    fileCount: () => input.files.length,
     status: now => vm.runInContext(`(() => {
       const photoPreviewSnapshot = ${host.photoPreviewSnapshot};
       return (${host.marketplacePhotoStatus})(window.__marketplacePhoto, ${now}, ${host.marketplaceControl}, ${host.resolvePhotoTarget});
@@ -82,7 +87,7 @@ function fixture({ unrelated = false, cdp = { ok: true }, twoInputs = false, sin
       replacement = { ...area, isConnected: true };
       document.control = { ...control, isConnected: true, closest: selector => selector === 'label' ? { control: input } : replacement };
     },
-    addPhoto: src => add(images, src),
+    addPhoto: (src, visibility) => add(images, src, visibility),
     addUnrelated: src => add(globalImages, src),
     stats: () => [calls, clicks],
     counts: () => ({ calls, clicks, assigns, drops }),
@@ -189,6 +194,44 @@ test('single-photo preview remains observable after photo area remounts in the s
   assert.equal(f.status(started + 500), 'WAITING_UPLOAD');
   assert.equal(f.status(started + 3500), 'PHOTO_VERIFIED');
   assert.deepEqual(f.stats(), [0, 0]);
+});
+
+test('two independent photo screens verify a nested CDP preview or fail closed without replay', async () => {
+  const screens = [fixture({ cdpOnly: true, nestedPreview: true }), fixture({ cdpOnly: true, nestedPreview: true })];
+  for (const screen of screens) {
+    assert.equal(await screen.start(1), true);
+    assert.equal(screen.fileCount(), 1);
+    assert.equal(screen.status(screen.state().started + 500), 'WAITING_UPLOAD');
+    assert.equal(screen.state().previewNew, 0);
+    screen.addPhoto('https://example.invalid/add-photo-icon.png');
+  }
+  const [withPreview, withHiddenPreview] = screens;
+  withPreview.addPhoto('blob:fixture-upload');
+  withHiddenPreview.addPhoto('blob:fixture-upload', 'hidden');
+  assert.equal(withPreview.status(withPreview.state().started + 1000), 'WAITING_UPLOAD');
+  assert.equal(withHiddenPreview.status(withHiddenPreview.state().started + 1000), 'WAITING_UPLOAD');
+  assert.equal(withPreview.status(withPreview.state().started + 4000), 'PHOTO_VERIFIED');
+  assert.equal(withHiddenPreview.status(withHiddenPreview.state().started + 4000), 'WAITING_UPLOAD');
+  assert.equal(withHiddenPreview.state().previewNew, 0);
+  assert.equal(withHiddenPreview.status(withHiddenPreview.state().started + 25000), 'PHOTO_FAILED');
+  for (const screen of screens) assert.deepEqual(screen.stats(), [1, 0]);
+});
+
+test('Excel photo lookup requires the exact filename and explains a missing extension dot', () => {
+  const source = app.slice(app.indexOf('    function resolvePhotoRefs('), app.indexOf('    // Membaca file foto satu baris Excel'));
+  const exact = 'Untitled design (3).png';
+  const mistyped = 'Untitled design (3)png';
+  const resolve = vm.runInNewContext(source + '\nresolvePhotoRefs', {
+    IMG_EXT: /\.(?:png)$/i,
+    nodeModules: () => ({ path, fs: { statSync(candidate) {
+      if (path.basename(candidate) !== exact) throw new Error('missing');
+      return { isDirectory: () => false, isFile: () => true };
+    } } })
+  });
+  const invalid = resolve(mistyped, 'fixture');
+  assert.equal(invalid.files.length, 0);
+  assert.match(invalid.missing[0], /cek titik sebelum ekstensi/);
+  assert.equal(resolve(exact, 'fixture').files[0], path.join('fixture', exact));
 });
 
 test('linked single input sends five files with a verified preview between sends', async () => {
