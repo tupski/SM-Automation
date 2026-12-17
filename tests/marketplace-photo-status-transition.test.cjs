@@ -1,4 +1,64 @@
 'use strict';
+
+// Synthetic production trace fixture, driven by page stubs and a fake clock.
+async function makePostTrace(source, enabled = false, outcome = 'verified') {
+  const extract = (a, b) => {
+    const i = source.indexOf(a), j = source.indexOf(b, i);
+    assert.ok(i >= 0 && j > i, a);
+    return source.slice(i, j);
+  };
+  let now = 100000, typeIndex = 0;
+  const delays = [], events = [], logs = [], readiness = [];
+  const page = { location: { pathname: '/marketplace/create' }, __typePlan: null, __locVerified: false, __marketplacePhoto: null };
+  class FakeDate extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+  const advance = ms => { delays.push(ms); now += ms; };
+  const statuses = ['NEED_TYPING', 'NEED_TYPING', 'NEED_TYPING', 'NEED_LOCATION', 'VERIFY_LOCATION', 'NEED_PHOTOS', outcome === 'verified' ? 'PHOTO_VERIFIED' : 'PHOTO_FAILED'];
+  const host = vm.createContext({
+    Date: FakeDate, Math: Object.create(Math), JSON, console: { warn() {}, error() {}, log() {} }, MARKETPLACE_HOME: 'fixture://home', ACC_STATE: {}, MAX_JOB_ATTEMPTS: 3,
+    rand: min => min, sleep: async ms => advance(ms), setTimeout: (_fn, ms) => advance(ms), humanWait: async ms => advance(ms), waitForWebviewLoad: async () => {},
+    safeExec: async (_wv, script) => {
+      if (typeof script !== 'string') return null;
+      if (script === 'window.__typePlan') return page.__typePlan;
+      if (script.includes('[role="status"]')) return false;
+      if (script.includes('const state = window.__marketplacePhoto')) return { connected: true, files: 2, assigned: 2, previews: outcome === 'verified' ? 2 : 0, expected: 2 };
+      if (script.startsWith('(() => {') || script.startsWith('Array.from(')) return false;
+      if (script === 'window.__locVerified = true;') { page.__locVerified = true; return true; }
+      if (script.includes('window.__marketplacePhoto ? String')) return 'uploading';
+      if (script.includes('window.__marketplacePhoto && window.__marketplacePhoto.via')) return 0;
+      if (script.includes('findListingLocationFieldInPage')) return { text: 'Bandung' };
+      if (script.includes('buildMarketplacePhotoResetScript')) return true;
+      const status = statuses.shift();
+      if (status === 'NEED_TYPING') page.__typePlan = { field: ['title', 'price', 'desc'][typeIndex], text: ['Synthetic title', '125000', 'Description'][typeIndex++] };
+      return status || (outcome === 'verified' ? 'PHOTO_VERIFIED' : 'PHOTO_FAILED');
+    },
+    typeIntoField: async (_wv, plan) => { events.push(['type', plan.field, plan.text]); return true; },
+    marketplaceControl: () => ({ el: null, ambiguous: false, candidateCount: 0 }), photoPreviewSnapshot() {}, marketplacePhotoStatus: () => 'PHOTO_VERIFIED', resolvePhotoTarget() {},
+    buildFillScript: (data, submit, diagnostics) => { events.push(['fill', Boolean(data.title), Boolean(data.price), Boolean(data.desc), data.photoCount, submit, diagnostics]); return 'synthetic-fill'; },
+    marketplaceCategoryDiagnosticLogger: () => () => {}, marketplaceCategoryV2Logger: () => () => {}, buildMarketplacePhotoResetScript: () => 'true', buildCenterScript: () => null,
+    inPage: () => 'findListingLocationFieldInPage', findListingLocationFieldInPage() {}, locOk: () => true, withTimeout: promise => promise,
+    selectListingLocation: async (_wv, location, _sp, query) => { events.push(['location', location, query]); return { ok: true, state: 'selected' }; },
+    ensureMarketplacePhotoReadiness: async (_wv, photos, sp, log) => {
+      readiness.push({ photos: photos.map(photo => ({ path: photo.path, data: photo.data })), mult: sp.mult, logger: typeof log });
+      events.push(['readiness', photos.length]);
+      page.__marketplacePhoto = { phase: 'uploading', inputs: [{ isConnected: true, files: { length: photos.length } }], assignedFileCount: photos.length, expected: photos.length, previewNew: outcome === 'verified' ? photos.length : 0 };
+      return { ok: true };
+    },
+    finishAfterPublish: async () => events.push(['finish']), driveMarketplacePhotoFallback: async () => {}, logPhoto: (_name, line) => logs.push(line), followRunningCard() {},
+    setCardState: (_id, state) => events.push(['card', state]), marketplaceTargetReady: async () => 'ready', waitUntilAccountReady: async () => true, loadRowPhotos: async () => ({ items: [], missing: [] }),
+    sessionStorage: { removeItem() {}, setItem() {}, getItem: () => null }, window: page, document: { querySelectorAll: () => [], querySelector: () => null }, realClickWebview: () => false
+  });
+  let post = extract('    async function postOneListing(', '    async function runAccountQueue(');
+  post = post.replace('}, false, true);', `}, false, ${enabled});`);
+  const helpers = extract('    function marketplacePhotoStatus(', '    function buildPhotoCdpPrepareScript(') + '\n' + extract('    function marketplaceCategoryDiagnosticLogger(', '    // Antrean 1 layer:');
+  const queue = extract('    async function runAccountQueue(', '    function setRunUi(');
+  vm.runInContext(helpers + '\n' + post + '\n' + queue, host);
+  const acc = { id: 'fixture-account', name: 'Fixture', groupId: 'fixture-group' }, run = { cancelled: false }, sp = { mult: 1 };
+  const data = { title: 'Synthetic title', price: '125000', desc: 'Description', location: 'Bandung', categoryTarget: 'Home' };
+  const photos = [{ path: 'one.jpg', data: 'photo-one' }, { path: 'two.jpg', data: 'photo-two' }];
+  const wv = { isConnected: true, loadURL: url => events.push(['navigate', url]), clearHistory() {} };
+  const result = await vm.runInContext('runAccountQueue(acc, [{ data }], { requireReady: true, run, sp, manualPhotos: photos }, wv)', Object.assign(host, { acc, run, sp, data, photos, wv }));
+  return { result, events, logs, delays, readiness };
+}
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
@@ -248,4 +308,43 @@ test('photo terminal diagnostics run once on status transition', async () => {
   assert.equal(logs.filter(line => line.includes('unggah berjalan')).length, 1);
   assert.equal(logs.filter(line => line.includes('preview=timeout')).length, 1);
   assert.match(logs.find(line => line.includes('preview=timeout')), /new=0 expected=1 input=1 files=1 assigned=\?/);
+});
+
+test('actual post and queue parity, simulated timeout, and retry', async () => {
+  const { execFileSync } = require('node:child_process');
+  const baseline = execFileSync('git', ['show', 'HEAD:app.js'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+  const base = await makePostTrace(baseline);
+  const off = await makePostTrace(app);
+  const on = await makePostTrace(app, true);
+  const core = trace => JSON.stringify({ result: trace.result, events: trace.events, delays: trace.delays, readiness: trace.readiness });
+  for (const trace of [base, off, on]) {
+    assert.deepEqual(trace.result, { okCount: 0, failCount: 1 });
+    assert.ok(trace.events.length > 0);
+    assert.ok(trace.delays.some(ms => ms >= 1300), 'polling delay advances fake clock');
+    assert.ok(trace.events.some(event => event[0] === 'type' && event[2]));
+    assert.equal(trace.readiness.length, 1);
+    assert.equal(trace.readiness[0].photos.length, 2);
+    assert.equal(trace.events.filter(event => event[0] === 'fill' && event[5]).length, 0);
+  }
+  assert.equal(core(off), core(base));
+  assert.equal(core(on), core(off));
+  const timeout = await makePostTrace(app, false, 'timeout');
+  assert.ok(timeout.logs.some(line => line.includes('preview=timeout')));
+  assert.equal(timeout.readiness.length, 1);
+  assert.equal(timeout.events.filter(event => event[0] === 'fill' && event[5]).length, 0);
+
+  let attempts = 0;
+  const retryEvents = [];
+  const start = app.indexOf('    async function runAccountQueue('), end = app.indexOf('    function setRunUi(', start);
+  const retryHost = vm.createContext({ MAX_JOB_ATTEMPTS: 3, Math: Object.create(Math), Date, ACC_STATE: {}, rand: min => min,
+    humanWait: async ms => retryEvents.push(['wait', ms]), sleep: async () => {}, setTimeout() {}, marketplaceTargetReady: async () => 'ready', waitUntilAccountReady: async () => true,
+    postOneListing: async (_acc, _wv, _data, photos) => { attempts++; retryEvents.push(['attempt', attempts, photos.length]); return attempts === 1 ? 'GAGAL: retryable fixture' : 'OK'; },
+    setCardState() {}, logPhoto() {}, followRunningCard() {}, loadRowPhotos: async () => ({ items: [], missing: [] }) });
+  const runQueue = vm.runInNewContext(app.slice(start, end) + '\nrunAccountQueue', retryHost);
+  const retry = await runQueue({ id: 'retry', name: 'Retry', groupId: 'retry' }, [{ data: { title: 'Retry', price: '100' } }],
+    { requireReady: true, run: { cancelled: false }, sp: { mult: 1 }, manualPhotos: [{ path: 'retry.jpg' }] }, { isConnected: true });
+  assert.equal(attempts, 2);
+  assert.deepEqual(retryEvents.filter(event => event[0] === 'attempt'), [['attempt', 1, 1], ['attempt', 2, 1]]);
+  assert.equal(retry.okCount, 1);
+  assert.equal(retry.failCount, 0);
 });

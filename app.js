@@ -3729,6 +3729,56 @@
       };
     }
 
+    function marketplaceCategoryV2Logger() {
+      const paths = ['inline-native', 'inline-custom', 'dedicated'];
+      const events = ['control-check', 'control-missing', 'control-hidden', 'control-disabled', 'control-ambiguous',
+        'picker-click-attempted', 'picker-open-verified', 'list-check', 'list-missing', 'list-ambiguous',
+        'option-check', 'option-missing', 'option-ambiguous', 'selection-attempted', 'selection-verified'];
+      const numericFields = {
+        'control-check': ['visible', 'candidates', 'hidden', 'disabled'],
+        'control-hidden': ['count'], 'control-disabled': ['count'], 'control-ambiguous': ['count'],
+        'list-check': ['scopedLists'], 'list-ambiguous': ['count'],
+        'option-check': ['candidates'], 'option-ambiguous': ['count']
+      };
+      const boolEvents = new Set(['picker-click-attempted', 'picker-open-verified', 'list-check']);
+      const seen = new Set();
+      let count = 0;
+      return envelope => {
+        try {
+          if (envelope?.version !== 2 || !Array.isArray(envelope.events)) return;
+          for (const item of envelope.events.slice(0, 32)) {
+            if (count >= 24) break;
+            try {
+              const event = item?.event;
+              const path = item?.path;
+              if (!events.includes(event) || !paths.includes(path)) continue;
+              if (path === 'dedicated' && !['selection-attempted', 'selection-verified'].includes(event)) continue;
+              const output = [`event=${event}`, `path=${path}`];
+              let valid = true;
+              for (const key of numericFields[event] || []) {
+                const value = item[key];
+                if (!Number.isSafeInteger(value) || value < 0) { valid = false; break; }
+                output.push(`${key}=${Math.min(value, 9)}`);
+              }
+              if (boolEvents.has(event)) {
+                for (const key of ['openAttempted', 'pickerVerifiedOpen']) {
+                  if (typeof item[key] !== 'boolean') { valid = false; break; }
+                  output.push(`${key}=${item[key]}`);
+                }
+              }
+              if (!valid || (event === 'picker-click-attempted' && (!item.openAttempted || item.pickerVerifiedOpen)) ||
+                  (event === 'picker-open-verified' && !item.pickerVerifiedOpen)) continue;
+              const line = output.join(' ');
+              if (seen.has(line)) continue;
+              seen.add(line);
+              count++;
+              logPhoto(null, `[marketplace-category-diag v2] ${line}`);
+            } catch (e) {}
+          }
+        } catch (e) {}
+      };
+    }
+
     function buildFillScript(d, allowSubmit = false, categoryDiagnostics = false) {
       const categoryTarget = d.categoryTarget;
       const location = d.location;
@@ -3738,7 +3788,20 @@
       const photos = { length: d.photoCount };
       return `
           (function() {
-            function simulateClick(el) {
+${categoryDiagnostics ? `            const observations = [];
+            const result = fill();
+            if (!observations?.length) return result;
+            const envelope = { version: 2, events: observations };
+            return { ...(typeof result === 'string' ? { status: result } : result),
+              categoryDiagnosticV2: envelope };
+
+            function observe(event, path, counts) {
+              if (!observations || observations.length >= 4) return;
+              try { observations.push({ event, path, ...counts }); } catch (e) {}
+            }
+
+            function fill() {
+` : ''}            function simulateClick(el) {
               if (!el) return;
               el.focus();
               ['touchstart', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'].forEach(type => {
@@ -3915,7 +3978,8 @@
                 if (optionEl) {
                   window.__categoryClickAttempted = true;
                   simulateClick(optionEl);
-                  return 'CATEGORY_CLICKED';
+${categoryDiagnostics ? `                  observe('selection-attempted', 'dedicated');
+` : ''}                  return 'CATEGORY_CLICKED';
                 }
               }
               return 'WAITING_CATEGORY_RETURN';
@@ -3973,10 +4037,31 @@
                 const wanted = normalizeCategory(targetCategory);
                 const categoryLabels = ['category', 'kategori', 'categoría'];
                 const categoryControlSelector = 'select, [role="combobox"], button, [role="button"], a[href]';
-                const visibleCatControls = Array.from(scope.querySelectorAll(categoryControlSelector)).filter(el =>
+${categoryDiagnostics ? `                let hidden = 0;
+                let disabled = 0;
+                const visibleCatControls = Array.from(scope.querySelectorAll(categoryControlSelector)).filter(el => {
+                  const visible = isVisible(el);
+                  const hiddenState = !visible || Boolean(el.closest('[hidden], [inert], [aria-hidden="true"]'));
+                  const disabledState = el.matches(':disabled') || Boolean(el.closest('[aria-disabled="true"]'));
+                  const eligible = visible && !el.matches(':disabled') &&
+                    !el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]');
+                  if (observations && !eligible) {
+                    if (hiddenState) hidden = Math.min(9, hidden + 1);
+                    if (disabledState) disabled = Math.min(9, disabled + 1);
+                  }
+                  return eligible;
+                });
+                const observeControl = (candidates, path = 'inline-custom') => {
+                  observe('control-check', path, {
+                    visible: Math.min(9, visibleCatControls.length), candidates: Math.min(9, candidates), hidden, disabled
+                  });
+                  if (hidden) observe('control-hidden', path, { count: hidden });
+                  if (disabled) observe('control-disabled', path, { count: disabled });
+                };
+` : `                const visibleCatControls = Array.from(scope.querySelectorAll(categoryControlSelector)).filter(el =>
                   isVisible(el) && !el.matches(':disabled') &&
                   !el.closest('[hidden], [inert], [aria-hidden="true"], [aria-disabled="true"]'));
-                let controls = visibleCatControls.filter(el => {
+`}                let controls = visibleCatControls.filter(el => {
                   const linked = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)
                     .map(id => document.getElementById(id)?.textContent || '');
                   return [el.id, el.getAttribute('name'), el.getAttribute('aria-label'), ...linked,
@@ -3994,7 +4079,9 @@
                   const picker = resolveControl('category', scope);
                   if (picker.ambiguous) {
                     bucket = 'resolver';
-                    return categoryWait('WAITING_CATEGORY_CONTROL', 'ambiguous', null, picker.candidateCount);
+${categoryDiagnostics ? `                    observeControl(picker.candidateCount, 'inline-custom');
+                    observe('control-ambiguous', 'inline-custom', { count: Math.min(9, picker.candidateCount) });
+` : ''}                    return categoryWait('WAITING_CATEGORY_CONTROL', 'ambiguous', null, picker.candidateCount);
                   }
                   if (picker.el) { controls = [picker.el]; bucket = 'resolver'; }
                 }
@@ -4024,18 +4111,24 @@
                 }
                 if (bucket === 'none' && controls.length) bucket = 'nearby';
                 if (controls.length !== 1) {
-                  return categoryWait('WAITING_CATEGORY_CONTROL', controls.length ? 'ambiguous' : 'missing');
+${categoryDiagnostics ? `                  observeControl(controls.length);
+                  if (controls.length) observe('control-ambiguous', 'inline-custom', { count: Math.min(9, controls.length) });
+                  else observe('control-missing', 'inline-custom');
+` : ''}                  return categoryWait('WAITING_CATEGORY_CONTROL', controls.length ? 'ambiguous' : 'missing');
                 }
                 const control = controls[0];
                 const native = control.tagName === 'SELECT';
-                const expanded = control.getAttribute('aria-expanded') === 'true';
+${categoryDiagnostics ? `                const categoryPath = native ? 'inline-native' : 'inline-custom';
+                const observeCheckedControl = () => observeControl(1, categoryPath);
+` : ''}                const expanded = control.getAttribute('aria-expanded') === 'true';
                 const selected = native ? control.selectedOptions[0] : null;
                 const selection = native ? selected?.textContent :
                   (control.tagName === 'INPUT' ? control.value : (control.innerText ?? control.textContent));
                 const listId = control.getAttribute('aria-controls');
                 const list = listId && document.getElementById(listId);
                 const picked = list ? Array.from(list.querySelectorAll('[role="option"][aria-selected="true"]')) : [];
-                const verified = native
+${categoryDiagnostics ? `                observeCheckedControl();
+` : ''}                const verified = native
                   ? selected?.value && !selected.matches(':disabled') && normalizeCategory(selection) === wanted
                   : !expanded && (normalizeCategory(selection) === wanted || categoryLabels.some(label =>
                       normalizeCategory(selection) === label + ' ' + wanted)) && (picked.length
@@ -4048,31 +4141,50 @@
                   if (native) {
                     const matches = Array.from(control.options).filter(option => option.value && !option.matches(':disabled') &&
                       normalizeCategory(option.textContent) === wanted);
-                    if (matches.length !== 1) return 'WAITING_CATEGORY_OPTION';
+${categoryDiagnostics ? `                    observeCheckedControl();
+                    observe('option-check', categoryPath, { candidates: Math.min(9, matches.length) });
+` : ''}                    if (matches.length !== 1) return 'WAITING_CATEGORY_OPTION';
                     control.selectedIndex = Array.from(control.options).indexOf(matches[0]);
                     control.dispatchEvent(new Event('input', { bubbles: true }));
                     control.dispatchEvent(new Event('change', { bubbles: true }));
-                  } else {
+${categoryDiagnostics ? `                    observe('selection-attempted', categoryPath);
+` : ''}                  } else {
                     const lists = list ? [list].filter(isVisible) : Array.from(document.querySelectorAll('[role="listbox"], [role="menu"]'))
                       .filter(el => isVisible(el) && !el.closest('[hidden], [inert], [aria-hidden="true"]') &&
                         (!window.__categoryListsBefore || !window.__categoryListsBefore.has(el)));
-                    if (expanded || (window.__categoryListsBefore && lists.length)) {
-                      if (lists.length !== 1) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
-                      const option = resolveControl('option', lists[0], targetCategory).el;
-                      if (!option) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
+${categoryDiagnostics ? `                    const openAttempted = Boolean(window.__categoryListsBefore);
+                    const pickerVerifiedOpen = Boolean(expanded || (openAttempted && lists.length));
+                    const openState = { openAttempted, pickerVerifiedOpen };
+                    if (pickerVerifiedOpen) observe('picker-open-verified', categoryPath, openState);
+                    observe('list-check', categoryPath, { scopedLists: Math.min(9, lists.length), ...openState });
+` : ''}                    if (expanded || (window.__categoryListsBefore && lists.length)) {
+${categoryDiagnostics ? `                      if (!lists.length) observe('list-missing', categoryPath);
+                      if (lists.length > 1) observe('list-ambiguous', categoryPath, { count: Math.min(9, lists.length) });
+` : ''}                      if (lists.length !== 1) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
+${categoryDiagnostics ? `                      const optionResult = resolveControl('option', lists[0], targetCategory);
+                      const option = optionResult.el;
+                      observe('option-check', categoryPath, { candidates: Math.min(9, optionResult.candidateCount ?? Number(Boolean(option))) });
+                      if (optionResult.ambiguous) observe('option-ambiguous', categoryPath, { count: Math.min(9, optionResult.candidateCount || 0) });
+                      else if (!option) observe('option-missing', categoryPath);
+` : `                      const option = resolveControl('option', lists[0], targetCategory).el;
+`}                      if (!option) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
                       simulateClick(option);
-                    } else {
-                      if (window.__categoryListsBefore) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
+${categoryDiagnostics ? `                      observe('selection-attempted', categoryPath);
+` : ''}                    } else {
+${categoryDiagnostics ? `                      observeCheckedControl();
+` : ''}                      if (window.__categoryListsBefore) return categoryWait('WAITING_CATEGORY_OPTION', 'list-check', lists.length);
                       window.__categoryListsBefore = new Set(Array.from(document.querySelectorAll('[role="listbox"], [role="menu"]')).filter(isVisible));
                       simulateClick(control);
-                      opening = true;
+${categoryDiagnostics ? `                      observe('picker-click-attempted', categoryPath, { openAttempted: true, pickerVerifiedOpen: false });
+` : ''}                      opening = true;
                     }
                   }
                   window.__categoryActions = (window.__categoryActions || 0) + 1;
                   window.__categoryActionAt = Date.now();
                   return opening ? categoryWait('WAITING_CATEGORY_VALUE', 'opening') : 'WAITING_CATEGORY_VALUE';
                 }
-              }
+${categoryDiagnostics ? `                observe('selection-verified', categoryPath);
+` : ''}              }
 
               if (!titleEl || !priceEl || (targetDesc && !descEl)) return 'WAITING_LISTING_FIELDS';
               window.__listingFieldsWaitAt = 0;
@@ -4129,7 +4241,8 @@
             }
 
             return 'WAITING';
-          })();
+${categoryDiagnostics ? `            }
+` : ''}          })();
         `;
     }
 
@@ -4179,9 +4292,11 @@
         title: d.title, desc: d.desc, photoCount: photos.length
       }, false, true);
       const logCategoryDiagnostic = marketplaceCategoryDiagnosticLogger();
+      const logCategoryObservation = marketplaceCategoryV2Logger();
       const readFillStatus = response => {
         if (response && typeof response === 'object') {
           if (response.categoryDiagnostic) logCategoryDiagnostic(response.categoryDiagnostic);
+          if (response.categoryDiagnosticV2) logCategoryObservation(response.categoryDiagnosticV2);
           return response.status;
         }
         return response;
