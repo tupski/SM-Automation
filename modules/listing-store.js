@@ -391,6 +391,7 @@
             inlineItems.push({
               name: m.name || 'foto.jpg',
               sourceName: m.name || 'foto.jpg',
+              type: m.type || (String(m.dataUrl || m.thumb).match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg',
               data: m.dataUrl || m.thumb
             });
           }

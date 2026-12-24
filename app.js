@@ -2373,7 +2373,7 @@
         if (state?.phase !== 'prepared' || !state.area.isConnected || !state.control.isConnected) return false;
         const files = photos.map(photo => new File([
           Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
-        ], photo.name, { type: photo.type }));
+        ], photo.name, { type: photo.type || (String(photo.data).match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg' }));
         state.phase = 'armed';
         state.started = Date.now();
         // Cara branch main: assign semua File lewat DataTransfer (tanpa cek
@@ -2492,7 +2492,7 @@
             for (const photo of photos) {
               transfer.items.add(new File([
                 Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
-              ], photo.name, { type: photo.type }));
+              ], photo.name, { type: photo.type || (String(photo.data).match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg' }));
             }
             input.files = transfer.files;
             state.assignedFileCount = input.files.length;
@@ -2524,7 +2524,7 @@
           for (const photo of photos) {
             transfer.items.add(new File([
               Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
-            ], photo.name, { type: photo.type }));
+            ], photo.name, { type: photo.type || (String(photo.data).match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg' }));
           }
           const zone = (state.control.isConnected && state.control) || (state.area.isConnected && state.area);
           if (!zone) {
@@ -3999,6 +3999,11 @@ ${categoryDiagnostics ? `            const observations = [];
             // Dialog "Unggah foto" (cara main): interceptor sudah armed,
             // minta aplikasi klik asli tombolnya; input FB yang diklik
             // sesudahnya dicegat interceptor.
+            // Dialog error unggah FB ("Gagal Mengunggah File ... kurang dari
+            // 20MB"): jangan menunggu timeout pratinjau, tangani segera.
+            if (photosExpected && window.__marketplacePhoto &&
+                Array.from(document.querySelectorAll('div, span, h1, h2, [role="heading"], [role="alertdialog"]'))
+                  .some(el => /^(gagal mengunggah file|failed to upload( file)?|upload failed)$/i.test((el.innerText ?? el.textContent ?? '').trim()))) return 'PHOTO_UPLOAD_ERROR';
             if (photosExpected && window.__marketplacePhoto?.phase === 'armed' && resolveControl('unggah').el) return 'PHOTO_UPLOAD_MODAL';
             const preview = resolveControl('preview');
             if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
@@ -4644,6 +4649,22 @@ ${categoryDiagnostics ? `            }
             const number = value => Number.isSafeInteger(value) ? value : '?';
             log(`[photo-diag v1] preview=${status === 'PHOTO_VERIFIED' ? 'verified' : 'timeout'} new=${number(evidence?.previews)} expected=${number(evidence?.expected)} input=${evidence ? Number(evidence.connected === true) : '?'} files=${number(evidence?.files)} assigned=${number(evidence?.assigned)}`);
             if (status === 'PHOTO_VERIFIED') log('📤 Foto: pratinjau terverifikasi');
+          }
+          if (status === 'PHOTO_UPLOAD_ERROR') {
+            const next = await safeExec(wv, `(() => {
+              const ok = Array.from(document.querySelectorAll('button, [role="button"], div, span'))
+                .find(el => (el.innerText ?? el.textContent ?? '').trim() === 'OK');
+              if (ok) { ok.click(); if (ok.parentElement) ok.parentElement.click(); }
+              const state = window.__marketplacePhoto;
+              if (!state) return 'none';
+              try { if (state.inputs?.[0]) state.inputs[0].value = ''; } catch (e) {}
+              window.__smPendingPhoto = null;
+              if (state.phase === 'sent' || state.phase === 'armed') { state.phase = 'assign2'; state.started = Date.now(); state.completeSince = null; return 'assign2'; }
+              if (state.phase === 'sent2') { state.phase = 'drop3'; state.started = Date.now(); state.completeSince = null; return 'drop3'; }
+              state.phase = 'failed';
+              return 'failed';
+            })()`, 8000);
+            log(`⚠️ Foto: Facebook menolak berkas (dialog Gagal Mengunggah File) — OK diklik, lanjut fallback ${next}`);
           }
           if (status === 'PHOTO_UPLOAD_MODAL') {
             if (Date.now() - lastUploadClick > 3000) {
