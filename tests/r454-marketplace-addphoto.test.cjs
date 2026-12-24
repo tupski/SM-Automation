@@ -216,7 +216,7 @@ test('R-45.4 J3: state basi prepared-with-baseline → photo-state-stale; reset 
   const result = await runEnsure(fixture.host, 'J3');
   assert.equal(result.ok, true, failDetail(result));
   // probe → reset (bertag inject karena menyentuh __marketplacePhoto) → probe → start sekali.
-  assert.deepEqual(fixture.events, ['probe', 'inject', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click'], failDetail(result));
+  assert.deepEqual(fixture.events, ['probe', 'inject', 'probe', 'prepare', 'inject', 'center', 'eval', 'click'], failDetail(result));
   assert.ok(
     LOGS.some(m => m.includes('reset bersih state R-44') && m.includes('probe-state-baseline baselineSize=1 statePhase=prepared via=null')),
     failDetail(result)
@@ -272,7 +272,7 @@ test('R-45.4 J5: probe ready + statePhase asing → pemulihan khusus; alur lanju
   const result = await runEnsure(fixture.host, 'J5');
   assert.equal(result.ok, true, failDetail(result));
   // Baca via berisi '__marketplacePhoto' → bertag inject; reset juga inject.
-  assert.deepEqual(fixture.events, ['probe', 'inject', 'inject', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click'], failDetail(result));
+  assert.deepEqual(fixture.events, ['probe', 'inject', 'inject', 'probe', 'prepare', 'inject', 'center', 'eval', 'click'], failDetail(result));
   assert.ok(LOGS.some(m => m.includes('area siap tetapi state R-44 fase=failed via=null')), failDetail(result));
   assert.ok(LOGS.some(m => m.includes('reset bersih') && m.includes('fase=failed via=null')), failDetail(result));
   assert.equal(pageBox.window.__marketplacePhoto.phase, 'armed', failDetail(result));
@@ -336,7 +336,7 @@ test('R-45.4 J8: fallback generik hanya lewat jalur benar-benar tidak diketahui;
   assert.ok(genericHits[0].includes('recheck=ready'), failDetail(result));
   assert.ok(LOGS.some(m => m.includes('inject DITOLAK')), failDetail(result));
   // Baca fase pasca-inject berisi '__marketplacePhoto' → bertag inject.
-  assert.deepEqual(fixture.events, ['probe', 'prepare', 'cdp', 'inject', 'inject', 'eval', 'eval', 'probe'], failDetail(result));
+  assert.deepEqual(fixture.events, ['probe', 'prepare', 'inject', 'inject', 'eval', 'eval', 'probe'], failDetail(result));
 });
 
 // ==== J9: >1 kandidat portal absah tetap gagal-close ambigu (proteksi R-45.3

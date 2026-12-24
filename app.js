@@ -2201,7 +2201,13 @@
         ({ area, control } = live);
       }
       const sources = new Set();
-      for (const img of area.querySelectorAll('img')) {
+      // Pratinjau bisa muncul di luar area kontrol (ubin foto saudara area);
+      // cara main menghitung gambar blob/data se-dokumen. Baseline memakai
+      // hitungan yang sama, jadi hanya pratinjau baru yang terhitung.
+      const docImgs = typeof document.querySelectorAll === 'function'
+        ? Array.from(document.querySelectorAll('img')).filter(img => /^(blob:|data:image)/.test(img.currentSrc || img.getAttribute('src') || ''))
+        : [];
+      for (const img of [...area.querySelectorAll('img'), ...docImgs]) {
         const src = img.currentSrc || img.getAttribute('src');
         // A photo tile can replace the contents of the add-photo control.
         if (control.contains(img) && !src?.startsWith('blob:')) continue;
@@ -2917,7 +2923,12 @@
         // lalu drag-drop, sama seperti attempt 2/3 di main.
         say('[photo-diag v1] route=legacy-inject (cara main: cegat input + klik asli)');
       }
-      if (plan.cdp) {
+      if (plan.cdp && plan.portal && !plan.scope) {
+        // CDP ke input portal tanpa scope form: berkas masuk (files=1) tapi
+        // handler FB tidak jalan/pratinjau tidak muncul. Cara main saja:
+        // interceptor + klik asli.
+        say('[photo-diag v1] route=legacy-inject (portal tanpa scope, lewati CDP)');
+      } else if (plan.cdp) {
         // ===== Stage D: kirim via CDP =====
         const cdp = await uploadPhotosViaCdp(wv, photos);
         say(`[photo-diag v1] cdp delivery=${!cdp || cdp.dispatched === false ? 'not-sent' : cdp.ok === true ? 'sent' : 'uncertain'}`);

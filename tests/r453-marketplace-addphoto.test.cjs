@@ -244,7 +244,7 @@ test('R-45.3 A: input muncul terlambat; gerbang mengklik sekali lalu asosiasi po
   const fixture = makeHost(pageBox);
   const result = await runEnsure(fixture.host, 'A');
   assert.equal(result.ok, true, failDetail(result));
-  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click']);
+  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'probe', 'prepare', 'inject', 'center', 'eval', 'click']);
   assert.ok(LOGS.some(m => m.includes('photo-input-not-found')), failDetail(result));
   assert.ok(LOGS.some(m => m.includes('jumlah 0=1')), `transisi jumlah input tidak dilog: ${LOGS.join(' | ')}`);
   assert.equal(input.getAttribute('data-sm-photo-target'), '1');
@@ -320,7 +320,7 @@ test('R-45.3 C: input baru setelah klik; marker hanya pada target terverifikasi'
   const fixture = makeHost(pageBox);
   const result = await runEnsure(fixture.host, 'C');
   assert.equal(result.ok, true, failDetail(result));
-  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click']);
+  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'prepare', 'inject', 'center', 'eval', 'click']);
   assert.equal(pageBox.state.clicked, 2); // klik gerbang + klik kirim
   assert.equal(pageBox.window.__marketplacePhoto.phase, 'armed');
   assert.equal(pageBox.window.__marketplacePhoto.kind, 'addphoto');
@@ -358,7 +358,7 @@ test('R-45.3 D2: input disabled jadi usable setelah klik; unggah mulai sekali', 
   const fixture = makeHost(pageBox);
   const result = await runEnsure(fixture.host, 'D2');
   assert.equal(result.ok, true, failDetail(result));
-  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click']);
+  assert.deepEqual(fixture.events, ['probe', 'center', 'eval', 'click', 'probe', 'prepare', 'inject', 'center', 'eval', 'click']);
   assert.ok(LOGS.some(m => m.includes('photo-input-not-found')), failDetail(result));
   assert.equal(input.getAttribute('data-sm-photo-target'), '1');
   assert.equal(pageBox.window.__marketplacePhoto.phase, 'armed');
@@ -376,12 +376,12 @@ test('R-45.3 E: kontrol asinkron; kirim ketat setelah verifikasi; tanpa kirim ga
   const fixture = makeHost(pageBox);
   const result = await runEnsure(fixture.host, 'E');
   assert.equal(result.ok, true, failDetail(result));
-  assert.deepEqual(fixture.events, ['probe', 'probe', 'center', 'eval', 'click', 'probe', 'prepare', 'cdp', 'inject', 'center', 'eval', 'click']);
+  assert.deepEqual(fixture.events, ['probe', 'probe', 'center', 'eval', 'click', 'probe', 'prepare', 'inject', 'center', 'eval', 'click']);
   assert.ok(LOGS.some(m => m.includes('photo-section-not-found')), failDetail(result));
   assert.ok(LOGS.some(m => m.includes('photo-input-not-found')), failDetail(result));
   assert.equal(input.getAttribute('data-sm-photo-target'), '1');
   assert.equal(pageBox.window.__marketplacePhoto.phase, 'armed');
-  assert.equal(fixture.events.filter(event => event === 'cdp').length, 1);
+  assert.equal(fixture.events.filter(event => event === 'cdp').length, 0); // portal tanpa scope: legacy-inject, bukan CDP
   assert.equal(fixture.events.filter(event => event === 'inject').length, 1);
 });
 
@@ -404,7 +404,7 @@ test('R-45.3 F: span bersarang gelembung ke root; klik memakai pusat root dan in
   const fixture = makeHost(pageBox, { realCenter: true });
   const result = await runEnsure(fixture.host, 'F');
   assert.equal(result.ok, true, failDetail(result));
-  assert.deepEqual(fixture.events, ['probe', 'prepare', 'cdp', 'inject', 'center-real', 'click']);
+  assert.deepEqual(fixture.events, ['probe', 'prepare', 'inject', 'center-real', 'click']);
   // Pusat root kontrol (200x40) = {x:100,y:20}; span anak akan memberi {x:10,y:10}.
   // Perbandingan lintas-realm vm: cocokkan properti, bukan deepEqual referensi.
   assert.equal(fixture.points[0].x, 100);
