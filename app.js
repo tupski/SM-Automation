@@ -4110,6 +4110,44 @@ ${categoryDiagnostics ? `                    observeControl(picker.candidateCoun
                   });
                 }
                 if (bucket === 'none' && controls.length) bucket = 'nearby';
+                if (!controls.length) {
+                  // Fallback jalur lama (branch main): baris kategori FB mobile
+                  // tampil sebagai label "Kategori" + elemen "Pilih" (div/span,
+                  // sering di luar <form> judul/harga), bukan kontrol berlabel
+                  // kategori, sehingga resolver ketat di atas tidak menemukannya
+                  // (candidates=0) dan antrean berhenti di WAITING_CATEGORY_CONTROL.
+                  // Klik "Pilih" membuka halaman "Ubah Kategori" yang ditangani
+                  // di atas; __categoryClickAttempted jangan diset di sini agar
+                  // opsi kategori di halaman itu tetap bisa diklik.
+                  const legacyLabels = ['pilih', 'select', 'choose'];
+                  const legacyCandidates = Array.from(document.querySelectorAll('div, span, button, a, [role="button"]'))
+                    .filter(el => legacyLabels.includes(normalizeCategory(el.innerText ?? el.textContent)) &&
+                      isVisible(el) && !(el.closest && el.closest('[hidden], [inert], [aria-hidden="true"]')));
+                  const innermost = legacyCandidates.filter(el =>
+                    !el.contains || !legacyCandidates.some(other => other !== el && el.contains(other)));
+                  const nearCategory = innermost.filter(el => {
+                    let p = el.parentElement;
+                    for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+                      const t = normalizeCategory(p.textContent);
+                      if (t.length <= 120 && categoryLabels.some(label => t.includes(label))) return true;
+                    }
+                    return false;
+                  });
+                  const legacyPicker = nearCategory.length === 1 ? nearCategory[0]
+                    : (innermost.length === 1 ? innermost[0] : null);
+                  if (legacyPicker && !window.__categoryClickAttempted) {
+                    if ((window.__legacyCategoryPickerTries || 0) < 3 &&
+                        Date.now() - (window.__legacyCategoryPickerAt || 0) >= 4000) {
+                      window.__legacyCategoryPickerTries = (window.__legacyCategoryPickerTries || 0) + 1;
+                      window.__legacyCategoryPickerAt = Date.now();
+                      simulateClick(legacyPicker);
+                      if (legacyPicker.parentElement) simulateClick(legacyPicker.parentElement);
+${categoryDiagnostics ? `                      observe('picker-click-attempted', 'inline-custom', { openAttempted: true, pickerVerifiedOpen: false });
+` : ''}                      return 'CATEGORY_CLICKED';
+                    }
+                    return 'WAITING_CATEGORY_RETURN';
+                  }
+                }
                 if (controls.length !== 1) {
 ${categoryDiagnostics ? `                  observeControl(controls.length);
                   if (controls.length) observe('control-ambiguous', 'inline-custom', { count: Math.min(9, controls.length) });
@@ -4285,7 +4323,7 @@ ${categoryDiagnostics ? `            }
       } catch (e) {}
 
       try {
-        await safeExec(wv, 'window.__categoryActions = 0; window.__categoryActionAt = 0; window.__categoryListsBefore = null; window.__listingFieldsWaitAt = 0;');
+        await safeExec(wv, 'window.__categoryActions = 0; window.__categoryActionAt = 0; window.__categoryListsBefore = null; window.__legacyCategoryPickerTries = 0; window.__legacyCategoryPickerAt = 0; window.__listingFieldsWaitAt = 0;');
       } catch (e) {}
       const fillScript = buildFillScript({
         categoryTarget: d.categoryTarget, location: d.location, price: d.price,
