@@ -3661,9 +3661,12 @@
       const lists = [...new Set(linked.length ? linked : visible(dialog) ? [dialog] :
         Array.from(document.querySelectorAll('[role="listbox"]')).filter(visible))];
       if (lists.length > 1) return { ambiguous: true };
-      if (!lists.length) return null;
-      const options = Array.from(lists[0].querySelectorAll('[role="option"], button, [role="button"], a[href]'))
-        .filter(el => el !== field && !el.contains(search) && visible(el) &&
+      // Halaman "Ubah Lokasi" FB mobile: saran berupa div biasa tanpa
+      // listbox/dialog — cari se-dokumen elemen teks yang cocok.
+      const scope = lists.length ? lists[0] : document;
+      const options = Array.from(scope.querySelectorAll('[role="option"], button, [role="button"], a[href], div, span'))
+        .filter(el => el !== field && !(search && el.contains(search)) && visible(el) &&
+          String(el.innerText || el.textContent || '').trim().length < 120 &&
           matchesLocation(el.innerText || el.textContent, wanted));
       const matches = options.filter(el => !options.some(other => other !== el && el.contains(other)));
       if (matches.length !== 1) return matches.length ? { ambiguous: true } : null;
@@ -3716,7 +3719,15 @@
         if (!searchEl) return { ok: false, state: 'KOLOM_CARI_LOKASI_TIDAK_ADA' };
         const typed = await focusMarkedAndType(wv, 'data-sm-target', q, sp, 'text');
         if (!typed.ok) return { ok: false, state: typed.state };
+        // Enter agar hasil pencarian lokasi terbuka/terfilter, lalu tunggu saran.
+        sendKey(wv, 'Enter');
+        await humanWait(1200, sp);
         option = await findOption(8);
+        if (!option) {
+          sendKey(wv, 'Down');
+          await humanWait(600, sp);
+          option = await findOption(4);
+        }
       }
       if (option?.ambiguous) return { ok: false, state: 'SARAN_LOKASI_AMBIGU' };
       if (!option?.hit || !realClickWebview(wv, option)) return { ok: false, state: 'SARAN_LOKASI_TIDAK_ADA' };
@@ -4805,7 +4816,7 @@ ${categoryDiagnostics ? `            }
         accSt.lastPhotoFailReason = null;
         return 'CATEGORY_MANUAL_REQUIRED';
       }
-      if (photoUploadStarted && result !== 'OK') {
+      if (photoUploadStarted && result !== 'OK' && result !== 'GAGAL: lokasi') {
         // Gagal selain foto (macet, layar tidak merespons) setelah unggah dimulai tetap dimasking
         // menjadi GAGAL: foto ( perilaku lama), tetapi tanpa alasan foto palsu.
         accSt.lastPhotoFailReason = photoFailReason;
