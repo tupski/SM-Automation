@@ -176,31 +176,18 @@ async function runEnsure(fixtureHost, tag, count = 1) {
 
 const failDetail = result => `hasil=${JSON.stringify(result)}\nlog:\n${LOGS.join('\n')}`;
 
-// ==== J1: input portal satu-berkas (!multiple) dengan count>1 → alasan khusus
-// dengan ringkasan kandidat; count=1 dengan input sama tetap bisa dipakai.
-test('R-45.4 J1: input portal !multiple + count>1 ditolak spesifik (bukan nol diam-diam, bukan ambigu)', async () => {
+// ==== J1: input portal satu-berkas (!multiple) dengan count>1 → siap jalur
+// sequential (input komposer FB asli memang !multiple); bukan ditolak.
+test('R-45.4 J1: input portal !multiple + count>1 siap sequential (bukan ditolak, bukan ambigu)', async () => {
   resetLogs();
   const input = makeFileInput({ multiple: false });
   const pageBox = makePageBox({ census: () => [input] });
   const fixture = makeHost(pageBox);
   const report = runProbe(pageBox, fixture.host, 2);
-  assert.equal(report.reason, 'photo-input-not-usable', failDetail(report));
-  assert.equal(report.fail.where, 'resolve-portal-candidates');
-  assert.equal(report.fail.count, 2);
-  // Perbandingan lintas-realm vm: cocokkan properti, bukan deepEqual referensi.
-  assert.equal(report.fail.candidates.length, 1);
-  assert.equal(report.fail.candidates[0].multiple, false);
-  assert.equal(report.fail.candidates[0].disabled, false);
-  assert.equal(report.fail.candidates[0].accept, 'image/*');
-  assert.equal(report.fail.candidates[0].filesLen, 0);
+  assert.equal(report.reason, 'ready', failDetail(report));
   assert.notEqual(report.reason, 'photo-target-ambiguous');
   assert.notEqual(report.reason, 'photo-input-not-found');
-  // ensure: alasan khusus muncul tanpa efek samping (tidak ada persiapan/kirim/klik).
-  const result = await runEnsure(fixture.host, 'J1', 2);
-  assert.equal(result.ok, false, failDetail(result));
-  assert.equal(result.reason, 'photo-input-not-usable', failDetail(result));
-  assert.deepEqual(fixture.events, ['probe'], failDetail(result));
-  // Kontras: jumlah 1 dengan input sama → kegunaan berbeda → siap.
+  // Kontras: jumlah 1 dengan input sama → juga siap.
   const ready = runProbe(pageBox, fixture.host, 1);
   assert.equal(ready.reason, 'ready');
 });

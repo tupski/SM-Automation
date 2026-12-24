@@ -2148,13 +2148,17 @@
           plausible.push(input);
         }
         if (plausible.length) {
-          // R-45.4 fix 2: kandidat portal memakai kriteria kegunaan yang sama
-          // dengan probe/persiapan — tolak input !multiple saat jumlah foto > 1
-          // dan input yang sudah berisi berkas. Fail-close ambigu untuk >1
-          // kandidat absah TETAP UTUH; bila SATU-SATUNYA kandidat terdiskualifikasi
-          // karena kegunaan (bukan karena tidak ada kandidat), laporkan alasan
-          // khusus 'photo-input-not-usable' — jangan ubah diam-diam menjadi 0.
-          const kept = plausible.filter(input => !(input.files && input.files.length) && usableLike(input));
+          // Kandidat portal memakai kriteria kegunaan yang sama dengan
+          // probe/persiapan, kecuali input !multiple: input komposer FB asli
+          // memang satu-berkas (log 2026-12-25: satu kandidat portal
+          // multiple=false, accept kosong, filesLen=0 untuk 5 foto), jadi
+          // menolaknya membuat unggahan tidak pernah mulai. Input seperti itu
+          // dipakai jalur sequential (satu foto per kiriman, sama seperti
+          // input !multiple yang terhubung eksplisit). Input yang sudah
+          // berisi berkas tetap ditolak; fail-close ambigu untuk >1 kandidat
+          // absah TETAP UTUH; bila SATU-SATUNYA kandidat terdiskualifikasi
+          // karena kegunaan, laporkan alasan khusus 'photo-input-not-usable'.
+          const kept = plausible.filter(input => !(input.files && input.files.length) && usableLike(input, 1));
           if (!kept.length) {
             if (report) {
               report.reason = 'photo-input-not-usable';
@@ -2167,7 +2171,7 @@
         }
       }
       const single = c > 1 && inputs.size === 1 && [...inputs].every(input =>
-        explicitlyLinked.has(input) && !input.multiple && usableLike(input, 1));
+        (explicitlyLinked.has(input) || viaPortal) && !input.multiple && usableLike(input, 1));
       return { control, kind: upload.el ? 'unggah' : 'addphoto', area, inputs: [...inputs], viaPortal, single,
         photoDialog: !!upload.photoDialog };
     }
@@ -2263,7 +2267,8 @@
         if (target.inputs.length > 1) { window.__smPrepareLast = 'inputs-ambiguous'; return null; }
         const scope = target.control.closest('form,[role="dialog"]') ||
           (target.photoDialog ? target.control.closest('dialog') : null);
-        const state = window.__marketplacePhoto ||= { ...target, scope, expected: count, phase: 'prepared' };
+        const state = window.__marketplacePhoto ||= { ...target,
+          scope: scope || target.area?.parentElement || target.area, expected: count, phase: 'prepared' };
         if (state.phase !== 'prepared' || state.area !== target.area || state.control !== target.control) { window.__smPrepareLast = 'state-mismatch(stale-DOM-atau-fase-asing)'; return null; }
         state.baseline ??= snapshot(state);
         if (!state.baseline) { window.__smPrepareLast = 'baseline-missing'; return null; }
