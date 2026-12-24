@@ -2194,11 +2194,16 @@
       if (!state) return null;
       let { area, control } = state;
       if (!area.isConnected || !control.isConnected) {
-        if (!resolve || !state.scope?.isConnected) return null;
-        const live = targetFor(resolve, document, {}, 1);
-        if (!live || live.inputs.length > 1 || live.kind !== state.kind ||
-            !state.scope.contains(live.area) || !state.scope.contains(live.control)) return null;
-        ({ area, control } = live);
+        // Area/kontrol diganti FB (mis. halaman Pratinjau): jangan null
+        // selamanya, hitung gambar blob/data se-dokumen saja.
+        const live = resolve && state.scope?.isConnected ? targetFor(resolve, document, {}, 1) : null;
+        if (live && live.inputs.length <= 1 && live.kind === state.kind &&
+            state.scope.contains(live.area) && state.scope.contains(live.control)) {
+          ({ area, control } = live);
+        } else {
+          area = { querySelectorAll: () => [] };
+          control = { contains: () => false };
+        }
       }
       const sources = new Set();
       // Pratinjau bisa muncul di luar area kontrol (ubin foto saudara area);
@@ -4061,6 +4066,14 @@ ${categoryDiagnostics ? `            const observations = [];
                   .some(el => /^(gagal mengunggah file|failed to upload( file)?|upload failed)$/i.test((el.innerText ?? el.textContent ?? '').trim()))) return 'PHOTO_UPLOAD_ERROR';
             if (photosExpected && window.__marketplacePhoto?.phase === 'armed' && resolveControl('unggah').el) return 'PHOTO_UPLOAD_MODAL';
             const preview = resolveControl('preview');
+            // Header "Pratinjau" FB mobile sering div biasa, bukan heading;
+            // deteksi longgar cara main: teks persis Pratinjau + Simpan.
+            const legacyPreview = photosExpected && window.__marketplacePhoto &&
+              Array.from(document.querySelectorAll('div, span, h1, h2, [role="heading"], header'))
+                .some(el => /^(pratinjau|preview)$/i.test((el.innerText ?? el.textContent ?? '').trim())) &&
+              Array.from(document.querySelectorAll('button, [role="button"], div, span'))
+                .some(el => /^(simpan|save)$/i.test((el.innerText ?? el.textContent ?? '').trim()));
+            if (legacyPreview) return 'PHOTO_PREVIEW';
             if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
             if (photosExpected && preview.el) {
               if (!resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
@@ -4736,6 +4749,18 @@ ${categoryDiagnostics ? `            }
               lastSaveClick = Date.now();
               const savePt = await photoClickPoint(wv, 'simpan');
               if (savePt && realClickWebview(wv, savePt)) log('Klik Simpan di Pratinjau');
+              else {
+                const simClicked = await safeExec(wv, `(() => {
+                  const el = Array.from(document.querySelectorAll('button, [role="button"], div, span'))
+                    .filter(e => /^(simpan|save)$/i.test((e.innerText ?? e.textContent ?? '').trim()))
+                    .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
+                  if (!el) return false;
+                  el.click();
+                  if (el.parentElement) el.parentElement.click();
+                  return true;
+                })()`, 4000);
+                if (simClicked === true) log('Klik Simpan di Pratinjau (simulasi)');
+              }
             }
           }
         } catch (err) {
