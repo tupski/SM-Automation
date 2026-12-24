@@ -2370,7 +2370,10 @@
     function buildPhotoInjectScript(photos) {
       return '(' + function (photos, usable) {
         const state = window.__marketplacePhoto;
-        if (state?.phase !== 'prepared' || !state.area.isConnected || !state.control.isConnected) return false;
+        if (state?.phase !== 'prepared') return false;
+        // Jalur satu-satu: area/kontrol bisa diganti FB setelah pratinjau
+        // pertama masuk; interceptor tetap valid tanpa keduanya.
+        if (!(state.legacyTotal > 1) && (!state.area.isConnected || !state.control.isConnected)) return false;
         const files = photos.map(photo => new File([
           Uint8Array.from(atob(photo.data.split(',')[1]), char => char.charCodeAt(0))
         ], photo.name, { type: photo.type || (String(photo.data).match(/^data:([^;,]+)/) || [])[1] || 'image/jpeg' }));
@@ -2929,7 +2932,15 @@
         say('📤 Foto: CDP tidak terkirim; turun ke jalur inject + klik asli');
       }
       // ===== Stage B lanjutan: inject berkas =====
-      const injected = await safeExec(wv, buildPhotoInjectScript(photos), 8000);
+      // Input satu-berkas menolak banyak File sekaligus (dialog Gagal
+      // Mengunggah File): kirim satu foto dulu, sisanya menyusul satu-satu
+      // lewat driveLegacySequentialPhoto setelah pratinjau masuk.
+      const legacySequential = Boolean(plan.single && photos.length > 1);
+      const injected = await safeExec(wv, buildPhotoInjectScript(legacySequential ? photos.slice(0, 1) : photos), 8000);
+      if (injected === true && legacySequential) {
+        await safeExec(wv, `Object.assign(window.__marketplacePhoto, { legacySent: 1, legacyTotal: ${photos.length} }); true`, 4000);
+        say(`📤 Foto: input satu-berkas — unggah satu-satu, foto 1/${photos.length} dulu`);
+      }
       if (injected !== true) {
         const phaseNow = await safeExec(wv, 'window.__marketplacePhoto ? String(window.__marketplacePhoto.phase) : "null"', 4000);
         say(`📤 Foto: inject DITOLAK (hasil=${JSON.stringify(injected)}, fase state sekarang=${phaseNow})`);
@@ -2959,16 +2970,49 @@
     }
 
     // Pengemudi fallback: dipanggil dari putaran status ketika mesin fase meminta percobaan berikutnya.
+    // Jalur satu-satu hanya mengirim foto yang sedang berjalan; skrip yang
+    // menolak memajukan fase agar tidak loop di fallback yang sama.
     async function driveMarketplacePhotoFallback(wv, photos, status) {
+      const legacy = await safeExec(wv, `(() => {
+        const s = window.__marketplacePhoto;
+        return s && s.legacyTotal > 1 ? { sent: s.legacySent || 1, total: s.legacyTotal } : null;
+      })()`, 4000);
+      const subset = legacy ? photos.slice(legacy.sent - 1, legacy.sent) : photos;
       if (status === 'PHOTO_RETRY_2') {
-        await safeExec(wv, buildPhotoAssignScript(photos), 8000);
+        const ok = await safeExec(wv, buildPhotoAssignScript(subset), 8000);
+        if (ok !== true) await safeExec(wv, `(() => { const s = window.__marketplacePhoto; if (s && s.phase === 'assign2') { s.phase = 'drop3'; s.started = Date.now(); } return true; })()`, 4000);
         return true;
       }
       if (status === 'PHOTO_RETRY_3') {
-        await safeExec(wv, buildPhotoDropScript(photos), 8000);
+        const ok = await safeExec(wv, buildPhotoDropScript(subset), 8000);
+        if (ok !== true) await safeExec(wv, `(() => { const s = window.__marketplacePhoto; if (s && s.phase === 'drop3') s.phase = 'failed'; return true; })()`, 4000);
         return true;
       }
       return false;
+    }
+
+    // Input satu-berkas: setelah pratinjau foto berjalan masuk, kirim foto
+    // berikutnya satu-satu (inject ulang + klik asli Tambahkan foto).
+    async function driveLegacySequentialPhoto(wv, photos, log) {
+      const next = await safeExec(wv, `(() => {
+        const s = window.__marketplacePhoto;
+        if (!s || !(s.legacyTotal > 1) || s.legacySent >= s.legacyTotal) return null;
+        if (s.phase !== 'sent' && s.phase !== 'sent2' && s.phase !== 'sent3') return null;
+        const previews = Array.from(document.querySelectorAll('img'))
+          .filter(img => /^(blob:|data:image)/.test(img.currentSrc || img.src || '')).length;
+        if (previews - (s.baseline ? s.baseline.size : 0) < s.legacySent) return null;
+        s.phase = 'prepared';
+        s.completeSince = null;
+        return s.legacySent;
+      })()`, 4000);
+      if (!Number.isInteger(next) || !photos[next]) return false;
+      const injected = await safeExec(wv, buildPhotoInjectScript([photos[next]]), 8000);
+      if (injected !== true) return false;
+      await safeExec(wv, `Object.assign(window.__marketplacePhoto, { legacySent: ${next + 1} }); true`, 4000);
+      log(`📤 Foto: pratinjau masuk — lanjut foto ${next + 1}/${photos.length}`);
+      const point = await photoClickPoint(wv, 'addphoto');
+      if (point) realClickWebview(wv, point);
+      return true;
     }
 
     // ===== SKRIP DI DALAM HALAMAN (dijalankan lewat executeJavaScript) =====
@@ -4637,6 +4681,9 @@ ${categoryDiagnostics ? `            }
           }
           // R-45.4-T1 audit Stage D: transisi status mesin fase foto kini terlihat di log.
           if (status === 'WAITING_UPLOAD' && statusChanged) log('📤 Foto: unggah berjalan (menunggu pratinjau stabil)…');
+          if (status === 'WAITING_UPLOAD' && photos.length > 1) {
+            try { await driveLegacySequentialPhoto(wv, photos, log); } catch (e) {}
+          }
           if (status === 'PHOTO_RETRY_2' && statusChanged) log('📤 Foto: fase state → assign2 (fallback #2 diaktifkan mesin fase)');
           if (status === 'PHOTO_RETRY_3' && statusChanged) log('📤 Foto: fase state → drop3 (fallback #3 diaktifkan mesin fase)');
           if ((status === 'PHOTO_VERIFIED' || status === 'PHOTO_FAILED') && statusChanged) {
