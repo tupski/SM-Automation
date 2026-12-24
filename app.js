@@ -2182,6 +2182,14 @@
       return !accept || accept.split(',').some(value => /^(image\/|\.(?:jpe?g|png|webp|gif|bmp)$)/i.test(value.trim()));
     }
 
+    // Titik klik kontrol foto: resolver ketat dulu, lalu pencarian teks
+    // longgar cara main (buildLegacyCenterScript, tanpa uji elementFromPoint
+    // yang bisa menolak titik tengah yang tertutup overlay/ikon).
+    async function photoClickPoint(wv, kind) {
+      return await safeExec(wv, buildCenterScript(kind), 8000) ||
+        await safeExec(wv, buildLegacyCenterScript(kind), 8000);
+    }
+
     function photoPreviewSnapshot(state, resolve, targetFor) {
       if (!state) return null;
       let { area, control } = state;
@@ -2760,7 +2768,7 @@
         if (info.reason === 'photo-input-not-found' && opener && !clickedControls.has(info.kind)) {
           clickedControls.add(info.kind);
           clickCount = info.inputCount;
-          const point = await safeExec(wv, buildCenterScript(info.kind), 8000);
+          const point = await photoClickPoint(wv, info.kind);
           if (point && realClickWebview(wv, point)) log(`🖱️ Foto: klik tombol tambah foto agar input muncul… (input sebelum klik: ${clickCount})`);
           else log(point ? `⚠️ Foto: klik tombol tambah foto tidak terkirim (input sebelum klik: ${clickCount})` : `⚠️ Foto: posisi klik tombol tambah foto tidak dapat dihitung (input sebelum klik: ${clickCount})`);
         }
@@ -2929,11 +2937,20 @@
         return false;
       }
       // ===== Stage C: klik asli =====
-      const point = await safeExec(wv, buildCenterScript(plan.kind));
+      const point = await photoClickPoint(wv, plan.kind);
       if (!point) {
-        say(`📤 Foto: titik klik ${plan.kind} tidak terhitung — klik tidak dikirim`);
-        await noteWhy(`click-point-uncomputed(kind=${plan.kind})`);
-        return false;
+        // Cara main attempt 2: assign langsung ke input yang sudah dikenal
+        // resolver, tanpa klik. Interceptor tetap armed untuk klik FB lain.
+        const assigned = await safeExec(wv, `(() => {
+          const state = window.__marketplacePhoto;
+          const input = state?.inputs?.[0];
+          if (!state || state.phase !== 'armed' || !input || !input.isConnected || input.files.length) return false;
+          window.__smPendingPhoto = null;
+          try { state.assignFiles(input); return state.phase === 'sent'; } catch (e) { return false; }
+        })()`, 8000);
+        say(`📤 Foto: titik klik ${plan.kind} tidak terhitung — assign langsung ke input ${assigned === true ? 'terkirim' : 'gagal'}`);
+        if (assigned !== true) await noteWhy(`click-point-uncomputed(kind=${plan.kind})`);
+        return assigned === true;
       }
       const clicked = realClickWebview(wv, point);
       say(`📤 Foto: klik asli ${plan.kind} di (${point.x},${point.y}) → ${clicked ? 'terkirim' : 'DITOLAK (sendInputEvent tidak tersedia/error)'}`);
@@ -4631,14 +4648,14 @@ ${categoryDiagnostics ? `            }
           if (status === 'PHOTO_UPLOAD_MODAL') {
             if (Date.now() - lastUploadClick > 3000) {
               lastUploadClick = Date.now();
-              const upPt = await safeExec(wv, buildCenterScript('unggah'));
+              const upPt = await photoClickPoint(wv, 'unggah');
               if (upPt && realClickWebview(wv, upPt)) log('Klik asli "Unggah foto"');
             }
           }
           if (status === 'PHOTO_PREVIEW') {
             if (Date.now() - lastSaveClick > 3000) {
               lastSaveClick = Date.now();
-              const savePt = await safeExec(wv, buildCenterScript('simpan'));
+              const savePt = await photoClickPoint(wv, 'simpan');
               if (savePt && realClickWebview(wv, savePt)) log('Klik Simpan di Pratinjau');
             }
           }
