@@ -2209,8 +2209,17 @@
       // Pratinjau bisa muncul di luar area kontrol (ubin foto saudara area);
       // cara main menghitung gambar blob/data se-dokumen. Baseline memakai
       // hitungan yang sama, jadi hanya pratinjau baru yang terhitung.
+      // Setelah Simpan di Pratinjau, ubin foto di form memakai URL https
+      // (scontent) di luar area kontrol: hitung juga gambar dokumen yang
+      // cukup besar untuk jadi ubin foto. Baseline cara yang sama.
       const docImgs = typeof document.querySelectorAll === 'function'
-        ? Array.from(document.querySelectorAll('img')).filter(img => /^(blob:|data:image)/.test(img.currentSrc || img.getAttribute('src') || ''))
+        ? Array.from(document.querySelectorAll('img')).filter(img => {
+            if (/^(blob:|data:image)/.test(img.currentSrc || img.getAttribute('src') || '')) return true;
+            try {
+              const r = img.getBoundingClientRect();
+              return r.width >= 40 && r.height >= 40;
+            } catch (e) { return false; }
+          })
         : [];
       for (const img of [...area.querySelectorAll('img'), ...docImgs]) {
         const src = img.currentSrc || img.getAttribute('src');
@@ -3015,7 +3024,10 @@
         if (!s || !(s.legacyTotal > 1) || s.legacySent >= s.legacyTotal) return null;
         if (s.phase !== 'sent' && s.phase !== 'sent2' && s.phase !== 'sent3') return null;
         const previews = Array.from(document.querySelectorAll('img'))
-          .filter(img => /^(blob:|data:image)/.test(img.currentSrc || img.src || '')).length;
+          .filter(img => {
+            if (/^(blob:|data:image)/.test(img.currentSrc || img.src || '')) return true;
+            try { const r = img.getBoundingClientRect(); return r.width >= 40 && r.height >= 40; } catch (e) { return false; }
+          }).length;
         if (previews - (s.baseline ? s.baseline.size : 0) < s.legacySent) return null;
         s.phase = 'prepared';
         s.completeSince = null;
