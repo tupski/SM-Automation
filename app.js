@@ -3729,9 +3729,30 @@
           option = await findOption(4);
         }
       }
-      if (option?.ambiguous) return { ok: false, state: 'SARAN_LOKASI_AMBIGU' };
-      if (!option?.hit || !realClickWebview(wv, option)) return { ok: false, state: 'SARAN_LOKASI_TIDAK_ADA' };
-      await humanWait(700, sp);
+      if (option?.hit && realClickWebview(wv, option)) {
+        await humanWait(700, sp);
+      } else {
+        // Cara main: pencari saran longgar (teks mengandung semua kata
+        // target, di bawah kolom cari) + klik sampai terpilih.
+        method = 'search-longgar';
+        let sug = null;
+        for (let i = 0; i < 6 && !sug; i++) {
+          sug = await run(inPage(findLocationSuggestionInPage, wanted));
+          if (!sug) await humanWait(700, sp);
+        }
+        if (!sug) {
+          // Enter mungkin sudah memilih & kembali ke form: verifikasi dulu.
+          const afterEnter = await run(inPage(findListingLocationFieldInPage));
+          if (afterEnter && locOk(afterEnter.text, w)) return { ok: true, state: 'TERVERIFIKASI (enter)', shown: afterEnter.text };
+          return { ok: false, state: 'SARAN_LOKASI_TIDAK_ADA' };
+        }
+        const stillOnPicker = async () => {
+          const st = await run(inPage(pageStateInPage));
+          return !!(st && (st.picker || (!st.isForm && st.inputCount > 0)));
+        };
+        await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+        await humanWait(700, sp);
+      }
 
       const conf = await run(buildCenterScript('confirm'));
       if (conf) {
