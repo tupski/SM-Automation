@@ -3735,11 +3735,15 @@
         // Cara main: pencari saran longgar (teks mengandung semua kata
         // target, di bawah kolom cari) + klik sampai terpilih.
         method = 'search-longgar';
-        let sug = null;
-        for (let i = 0; i < 6 && !sug; i++) {
-          sug = await run(inPage(findLocationSuggestionInPage, wanted));
-          if (!sug) await humanWait(700, sp);
+        // Habis Enter, pilih saran paling atas (hasil teratas pencarian).
+        let sug = await waitTopSuggestion(run, sp, wanted, false);
+        if (!sug) {
+          for (let i = 0; i < 6 && !sug; i++) {
+            sug = await run(inPage(findLocationSuggestionInPage, wanted));
+            if (!sug) await humanWait(700, sp);
+          }
         }
+        if (sug?.text) method += ': ' + String(sug.text).slice(0, 60);
         if (!sug) {
           // Enter mungkin sudah memilih & kembali ke form: verifikasi dulu.
           const afterEnter = await run(inPage(findListingLocationFieldInPage));
@@ -3771,7 +3775,7 @@
       const after = await run(inPage(findListingLocationFieldInPage));
       const verified = !!(after && locOk(after.text, w));
       if (verified) return { ok: true, state: 'TERVERIFIKASI (' + method + ')', shown: after.text };
-      return { ok: false, state: 'LOKASI_TIDAK_BERUBAH (' + method + ')', shown: after ? after.text : '' };
+      return { ok: false, state: 'LOKASI_TIDAK_BERUBAH (' + method + ') tampil="' + (after ? after.text : '') + '"', shown: after ? after.text : '' };
     }
 
     // Bila pemilihan lokasi macet di halaman "Ubah Lokasi", kembali ke form Tawaran Baru (Esc / tombol kembali)
