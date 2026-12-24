@@ -20,7 +20,7 @@ function sourceBetween(start, end) {
   return app.slice(first, last);
 }
 
-function makePage(pilihRows) {
+function makePage(pilihRows, options = {}) {
   const clicks = [];
   class Event { constructor(type) { this.type = type; } }
   const form = { querySelectorAll: () => [] };
@@ -33,18 +33,20 @@ function makePage(pilihRows) {
     getBoundingClientRect: () => ({ width: 100, height: 20 })
   });
   const fields = [
-    field('title', 'INPUT', 'text', 'Sewa apartemen'),
+    field('title', 'INPUT', 'text', options.titleValue ?? 'Sewa apartemen'),
     field('price', 'INPUT', 'text', '150000'),
     field('description', 'TEXTAREA', 'textarea', 'Deskripsi')
   ];
-  const pilihEls = pilihRows.map(rowText => {
+  const pilihEls = pilihRows.map(entry => {
+    const rowText = typeof entry === 'string' ? entry : entry.row;
+    const elText = typeof entry === 'string' ? 'Pilih' : entry.text;
     const row = {
       textContent: rowText, parentElement: null,
       focus() {},
       dispatchEvent(event) { if (event.type === 'click') clicks.push('row:' + rowText); }
     };
     return {
-      tagName: 'DIV', innerText: 'Pilih', textContent: 'Pilih', parentElement: row,
+      tagName: 'DIV', innerText: elText, textContent: elText, parentElement: row,
       getAttribute: () => null,
       matches: () => false,
       closest: () => null,
@@ -55,6 +57,7 @@ function makePage(pilihRows) {
     };
   });
   const window = { location: { pathname: '/marketplace/create', href: 'https://m.facebook.com/marketplace/create' } };
+  if (options.photoVerified !== false) window.__marketplacePhoto = { phase: 'verified' };
   const document = {
     querySelector: () => null,
     getElementById: () => null,
@@ -112,4 +115,24 @@ test('ambiguous Pilih elements stay fail-closed', () => {
   assert.equal(result.status, 'WAITING_CATEGORY_CONTROL');
   assert.equal(result.categoryDiagnostic.reason, 'missing');
   assert.deepEqual(clicks, []);
+});
+
+test('photos upload first, before typing/category/location (main order)', () => {
+  const { page } = makePage(['Kategori Pilih'], { photoVerified: false, titleValue: '' });
+  const result = vm.runInContext(makeFillScript(), page);
+  assert.equal(result, 'NEED_PHOTOS');
+});
+
+test('after dedicated selection, selected value in category row verifies', () => {
+  const { page, window } = makePage([{ text: 'Persewaan', row: 'Kategori Persewaan' }]);
+  window.__categoryClickAttempted = true;
+  const result = vm.runInContext(makeFillScript(), page);
+  assert.equal(result.status, 'CATEGORY_LEGACY_VERIFIED');
+});
+
+test('after dedicated selection, Pilih gone verifies instead of timing out', () => {
+  const { page, window } = makePage([]);
+  window.__categoryClickAttempted = true;
+  const result = vm.runInContext(makeFillScript(), page);
+  assert.equal(result.status, 'CATEGORY_LEGACY_VERIFIED');
 });

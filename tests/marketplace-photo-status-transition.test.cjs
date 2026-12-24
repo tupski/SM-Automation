@@ -118,7 +118,7 @@ for (const [phase, result, publishes, categoryState] of [
   ['verified', 'CATEGORY_MANUAL_REQUIRED', 0, 'reset after upload'],
   ['verified', 'CATEGORY_MANUAL_REQUIRED', 0, 'reset before dispatch']
 ]) {
-  test(`fields precede first photo delivery and publication requires verification (${categoryState || phase})`, async () => {
+  test(`photo delivery precedes fields and publication requires verification (${categoryState || phase})`, async () => {
     const d = { title: 'PRIVATE_TITLE', price: '100', desc: 'PRIVATE_DESC', location: 'City', categoryTarget: 'PRIVATE_CATEGORY' };
     const events = [];
     const diagnostics = [];
@@ -215,7 +215,6 @@ for (const [phase, result, publishes, categoryState] of [
       withTimeout: promise => promise,
       selectListingLocation: async () => { events.push('location'); return { ok: true }; },
       ensureMarketplacePhotoReadiness: async () => {
-        assert.equal(window.__locVerified, true);
         events.push('delivery');
         window.__marketplacePhoto = { phase };
         if (categoryState === 'reset after upload') category.selectedIndex = 0;
@@ -269,24 +268,28 @@ for (const [phase, result, publishes, categoryState] of [
     assert.deepEqual(diagnostics, (expectedDiagnostics[categoryState] || []).map(line => [null, `[marketplace-category-diag v1] ${line}`]));
     assert.equal(actual, result);
     if (categoryState === 'list missing') {
-      assert.deepEqual(events, ['title', 'desc']);
+      assert.deepEqual(events, ['delivery', 'title', 'desc']);
       return;
     }
     if (localLabel) {
-      assert.deepEqual(events, localAmbiguous ? ['title', 'price', 'desc'] :
-        ['title', 'price', 'desc', 'open', 'category', 'location', 'delivery', 'publish']);
+      assert.deepEqual(events, localAmbiguous ? ['delivery', 'title', 'price', 'desc'] :
+        ['delivery', 'title', 'price', 'desc', 'open', 'category', 'location', 'publish']);
       return;
     }
     if (custom) {
-      assert.deepEqual(events, ['title', 'desc', 'category', 'price', 'location', 'delivery', 'publish']);
+      assert.deepEqual(events, ['delivery', 'title', 'desc', 'category', 'price', 'location', 'publish']);
       return;
     }
-    assert.deepEqual(events.slice(0, 3), ['title', 'price', 'desc']);
-    if (['missing', 'ambiguous', 'reverted'].includes(categoryState)) {
-      assert.ok(events.slice(3).every(event => event === 'category'));
-      assert.equal(events.includes('category'), categoryState === 'reverted');
+    if (phase !== 'verified') {
+      assert.deepEqual(events, ['delivery']);
+      return;
+    }
+    assert.deepEqual(events.slice(0, 4), ['delivery', 'title', 'price', 'desc']);
+    if (['missing', 'ambiguous', 'reverted', 'reset after upload', 'reset before dispatch'].includes(categoryState)) {
+      assert.ok(events.slice(4).every(event => event === 'category'));
+      assert.equal(events.includes('category'), !['missing', 'ambiguous'].includes(categoryState));
     } else {
-      assert.deepEqual(events.slice(3, 6), ['category', 'location', 'delivery']);
+      assert.deepEqual(events.slice(4, 6), ['category', 'location']);
       assert.equal(events.filter(event => event === 'publish').length, publishes);
     }
   });

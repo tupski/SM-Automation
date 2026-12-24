@@ -4013,6 +4013,9 @@ ${categoryDiagnostics ? `                  observe('selection-attempted', 'dedic
             const path = window.location?.pathname || (window.location?.href ? new URL(window.location.href).pathname : '');
             const onCreateRoute = /^\\/marketplace\\/(?:selling\\/)?create(?:\\/|$)/.test(path);
             if (locationSearch.el && !titleEl && !fields.ambiguous && (!targetCategory || !onCreateRoute)) return 'WAITING_LOCATION_PICKER';
+            // Urutan seperti branch main: unggah foto dulu, baru isi form,
+            // kategori, dan lokasi. Foto tidak lagi menunggu gerbang lain.
+            if (photosExpected && photoStatus === 'NEED_PHOTOS' && (titleEl || priceEl)) return 'NEED_PHOTOS';
             if (!fields.ambiguous && (titleEl || priceEl || descEl || (targetCategory && onCreateRoute))) {
               if (titleEl && normNl(titleEl.value) !== normNl(targetTitle)) {
                 if ((attempts.title || 0) >= 2) setReactInputValue(titleEl, targetTitle);
@@ -4031,7 +4034,7 @@ ${categoryDiagnostics ? `                  observe('selection-attempted', 'dedic
                 else { planType('desc', descEl, targetDesc); return 'NEED_TYPING'; }
               }
 
-              if (targetCategory) {
+              if (targetCategory && !window.__categoryLegacyVerified) {
                 const scope = titleEl?.form || priceEl?.form || document;
                 const normalizeCategory = value => String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\\s+/g, ' ');
                 const wanted = normalizeCategory(targetCategory);
@@ -4135,11 +4138,36 @@ ${categoryDiagnostics ? `                    observeControl(picker.candidateCoun
                   });
                   const legacyPicker = nearCategory.length === 1 ? nearCategory[0]
                     : (innermost.length === 1 ? innermost[0] : null);
-                  if (legacyPicker && !window.__categoryClickAttempted) {
+                  if (window.__categoryClickAttempted) {
+                    // Opsi kategori sudah diklik di halaman "Ubah Kategori" dan
+                    // form tampil lagi, tetapi baris kategori tetap bukan kontrol
+                    // yang dikenali resolver ketat (candidates=0). Kalau nilai
+                    // target terlihat di baris kategori, atau elemen "Pilih"
+                    // sudah hilang (baris berubah jadi nilai terpilih), kategori
+                    // dianggap terverifikasi jalur lama; jangan menunggu timeout.
+                    const selectedEls = Array.from(document.querySelectorAll('div, span, button, a, [role="button"]'))
+                      .filter(el => normalizeCategory(el.innerText ?? el.textContent) === wanted &&
+                        isVisible(el) && !(el.closest && el.closest('[hidden], [inert], [aria-hidden="true"]')));
+                    const selectedNearCategory = selectedEls.some(el => {
+                      let p = el.parentElement;
+                      for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+                        const t = normalizeCategory(p.textContent);
+                        if (t.length <= 120 && categoryLabels.some(label => t.includes(label))) return true;
+                      }
+                      return false;
+                    });
+                    if (selectedNearCategory || selectedEls.length === 1 || !legacyPicker) {
+${categoryDiagnostics ? `                      observe('selection-verified', 'dedicated');
+` : ''}                      return 'CATEGORY_LEGACY_VERIFIED';
+                    }
+                    // "Pilih" masih ada: pilihan belum menempel, coba lagi di bawah.
+                  }
+                  if (legacyPicker) {
                     if ((window.__legacyCategoryPickerTries || 0) < 3 &&
                         Date.now() - (window.__legacyCategoryPickerAt || 0) >= 4000) {
                       window.__legacyCategoryPickerTries = (window.__legacyCategoryPickerTries || 0) + 1;
                       window.__legacyCategoryPickerAt = Date.now();
+                      window.__categoryClickAttempted = false;
                       simulateClick(legacyPicker);
                       if (legacyPicker.parentElement) simulateClick(legacyPicker.parentElement);
 ${categoryDiagnostics ? `                      observe('picker-click-attempted', 'inline-custom', { openAttempted: true, pickerVerifiedOpen: false });
@@ -4323,7 +4351,7 @@ ${categoryDiagnostics ? `            }
       } catch (e) {}
 
       try {
-        await safeExec(wv, 'window.__categoryActions = 0; window.__categoryActionAt = 0; window.__categoryListsBefore = null; window.__legacyCategoryPickerTries = 0; window.__legacyCategoryPickerAt = 0; window.__listingFieldsWaitAt = 0;');
+        await safeExec(wv, 'window.__categoryActions = 0; window.__categoryActionAt = 0; window.__categoryListsBefore = null; window.__legacyCategoryPickerTries = 0; window.__legacyCategoryPickerAt = 0; window.__categoryLegacyVerified = false; window.__listingFieldsWaitAt = 0;');
       } catch (e) {}
       const fillScript = buildFillScript({
         categoryTarget: d.categoryTarget, location: d.location, price: d.price,
@@ -4493,6 +4521,10 @@ ${categoryDiagnostics ? `            }
         }
 
         try {
+          if (status === 'CATEGORY_LEGACY_VERIFIED') {
+            await safeExec(wv, 'window.__categoryLegacyVerified = true;');
+            log('🏷️ Kategori terverifikasi (jalur Pilih → Ubah Kategori)');
+          }
           if (status === 'NEED_TYPING') {
             const plan = await safeExec(wv, 'window.__typePlan');
             if (plan) {
