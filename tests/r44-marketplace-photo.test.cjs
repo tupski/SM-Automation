@@ -234,20 +234,11 @@ test('Excel photo lookup requires the exact filename and explains a missing exte
   assert.equal(resolve(exact, 'fixture').files[0], path.join('fixture', exact));
 });
 
-test('linked single input sends five files with a verified preview between sends', async () => {
+test('linked single input uses legacy intercept + native click, not CDP sequential', async () => {
   const f = fixture({ single: true });
   assert.equal(await f.start(5), true);
-  assert.equal(f.state().phase, 'verified');
-  assert.equal(f.state().singlePreviews.size, 5);
-  assert.deepEqual(f.stats(), [5, 0]);
-});
-
-test('linked single input stops after a dispatch without a new preview', async () => {
-  const f = fixture({ single: true, previewLimit: 1 });
-  assert.equal(await f.start(5), false);
-  assert.equal(f.state().phase, 'failed');
-  assert.equal(f.state().singlePreviews.size, 1);
-  assert.deepEqual(f.stats(), [2, 0]);
+  assert.equal(f.state().phase, 'armed');
+  assert.deepEqual(f.stats(), [0, 1]);
 });
 
 test('preview present before start aborts before any CDP or click', async () => {

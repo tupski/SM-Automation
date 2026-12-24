@@ -2368,60 +2368,78 @@
         ], photo.name, { type: photo.type }));
         state.phase = 'armed';
         state.started = Date.now();
+        // Cara branch main: assign semua File lewat DataTransfer (tanpa cek
+        // multiple), event input/change, lalu fallback React onChange.
+        const assignFiles = input => {
+          const transfer = new DataTransfer();
+          for (const file of files) transfer.items.add(file);
+          input.files = transfer.files;
+          state.phase = 'sent';
+          state.started = Date.now();
+          state.assignedFileCount = input.files.length;
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          try {
+            const key = Object.keys(input).find(name => name.indexOf('__reactProps') === 0);
+            if (key && input[key] && typeof input[key].onChange === 'function') {
+              input[key].onChange({
+                target: input, currentTarget: input, type: 'change',
+                persist: function () {}, preventDefault: function () {}, stopPropagation: function () {},
+                nativeEvent: new Event('change')
+              });
+            }
+          } catch (e) {}
+        };
+        state.assignFiles = assignFiles;
+        // Interceptor persisten seperti main: klik "Tambahkan foto" bisa
+        // membuka dialog "Unggah foto" dulu; input file yang akhirnya
+        // diklik Facebook (kapan pun selama armed) dicegat dan diisi,
+        // dialog file Windows tidak muncul.
+        window.__smPendingPhoto = state;
+        if (!window.__smFileClickPatched && typeof HTMLInputElement !== 'undefined' &&
+            typeof document.addEventListener === 'function') {
+          window.__smFileClickPatched = true;
+          const prototype = HTMLInputElement.prototype;
+          const origClick = prototype.click;
+          prototype.click = function (...args) {
+            const pending = window.__smPendingPhoto;
+            if (this.type === 'file' && pending && pending.phase === 'armed' &&
+                window.__marketplacePhoto === pending && !this.files.length) {
+              window.__smPendingPhoto = null;
+              try { pending.assignFiles(this); } catch (e) { pending.phase = 'failed'; }
+              return;
+            }
+            return origClick.apply(this, args);
+          };
+          document.addEventListener('click', function (event) {
+            const pending = window.__smPendingPhoto;
+            if (!pending || pending.phase !== 'armed' || window.__marketplacePhoto !== pending) return;
+            const target = event.target;
+            let input = null;
+            if (target && target.tagName === 'INPUT' && target.type === 'file') input = target;
+            else if (target && target.closest) {
+              const label = target.closest('label');
+              if (label && label.control && label.control.type === 'file') input = label.control;
+            }
+            if (input && !input.files.length) {
+              event.preventDefault();
+              event.stopPropagation();
+              window.__smPendingPhoto = null;
+              try { pending.assignFiles(input); } catch (e) { pending.phase = 'failed'; }
+            }
+          }, true);
+        }
         state.control.addEventListener('click', function intercept(event) {
           if (!event.isTrusted || state.phase !== 'armed' || window.__marketplacePhoto !== state) return;
           state.control.removeEventListener('click', intercept, true);
-          const known = new Set(document.querySelectorAll('input[type="file"]'));
-          const prototype = HTMLInputElement.prototype;
-          const click = prototype.click;
-          const create = document.createElement;
-          const created = new Set();
-          let candidate = null;
-          let ambiguous = false;
-          const collect = input => {
-            if (!state.inputs.includes(input) && (known.has(input) ||
-                !created.has(input))) {
-              ambiguous = true;
-            } else if (!usable(input, files.length) || input.files.length || candidate && candidate !== input) {
-              ambiguous = true;
-            } else {
-              candidate = input;
-            }
-          };
-          document.createElement = function (...args) {
-            const element = create.apply(this, args);
-            if (event.eventPhase && element instanceof HTMLInputElement) created.add(element);
-            return element;
-          };
-          prototype.click = function (...args) {
-            if (this.type === 'file' && event.eventPhase) collect(this);
-            else return click.apply(this, args);
-          };
           const label = state.control.closest('label');
-          if (label?.control?.type === 'file') {
+          if (label?.control?.type === 'file' && !label.control.files.length) {
             event.preventDefault();
-            collect(label.control);
+            window.__smPendingPhoto = null;
+            try { assignFiles(label.control); } catch (e) { state.phase = 'failed'; }
           }
-          setTimeout(() => {
-            prototype.click = click;
-            document.createElement = create;
-            if (window.__marketplacePhoto !== state || state.phase !== 'armed') return;
-            if (ambiguous || !candidate) {
-              state.phase = 'failed';
-              return;
-            }
-            try {
-              const transfer = new DataTransfer();
-              for (const file of files) transfer.items.add(file);
-              candidate.files = transfer.files;
-              state.phase = 'sent';
-              state.started = Date.now();
-              candidate.dispatchEvent(new Event('input', { bubbles: true }));
-              candidate.dispatchEvent(new Event('change', { bubbles: true }));
-            } catch (error) {
-              state.phase = 'failed';
-            }
-          });
+          // Tanpa label: biarkan klik asli membuka dialog/input FB;
+          // interceptor persisten di atas yang mengisi input-nya.
         }, { capture: true });
         return true;
       }.toString() + ')(' + JSON.stringify(photos) + ',' + usablePhotoInput.toString() + ')';
@@ -2452,7 +2470,7 @@
             return false;
           }
           const input = state.inputs[0];
-          if (!input || !input.isConnected || !usable(input, photos.length)) {
+          if (!input || !input.isConnected || !usable(input, 1)) {
             state.phase = 'drop3';
             state.started = Date.now();
             state.completeSince = null;
@@ -2663,7 +2681,7 @@
     // awal percobaan (postOneListing) dan pemulihan state basi di sini. Hanya
     // menghapus state mesin + penanda target; tidak menyentuh sesi/kuki.
     function buildMarketplacePhotoResetScript() {
-      return "window.__marketplacePhoto = null; window.__smPhotoTarget = null; window.__photoFallbackSnapshot = null; window.__smPrepareLast = null; window.__smStartReason = null; true";
+      return "window.__marketplacePhoto = null; window.__smPendingPhoto = null; window.__smPhotoTarget = null; window.__photoFallbackSnapshot = null; window.__smPrepareLast = null; window.__smStartReason = null; true";
     }
 
     // R-45: tunggu area foto benar-benar siap (batas 20s x mult), lalu mulai unggah SEKALI.
@@ -2879,9 +2897,14 @@
         return assigned === true;
       }
       if (plan.single) {
-        const verified = await uploadMarketplacePhotosSequentially(wv, photos);
-        if (!verified) await noteWhy('photo-sequential-not-verified');
-        return verified;
+        // Cara branch main untuk input satu-berkas: jangan CDP sequential
+        // (butuh path berkas asli dan verifikasi scope/pratinjau ketat yang
+        // langsung gagal di DOM FB asli). Pasang interceptor file-input,
+        // klik asli "Tambahkan foto", lalu assign semua File (data URL)
+        // lewat DataTransfer + fallback React onChange. Bila pratinjau
+        // belum lengkap, mesin fase lanjut ke fallback assign langsung
+        // lalu drag-drop, sama seperti attempt 2/3 di main.
+        say('[photo-diag v1] route=legacy-inject (cara main: cegat input + klik asli)');
       }
       if (plan.cdp) {
         // ===== Stage D: kirim via CDP =====
@@ -3956,13 +3979,17 @@ ${categoryDiagnostics ? `            const observations = [];
             const photosExpected = ${photos.length > 0};
             const photoPreviewSnapshot = ${photoPreviewSnapshot.toString()};
             const photoStatus = photosExpected ? (${marketplacePhotoStatus.toString()})(window.__marketplacePhoto, Date.now(), resolveControl, ${resolvePhotoTarget.toString()}) : 'PHOTO_VERIFIED';
-            if (photosExpected && photoStatus !== 'PHOTO_VERIFIED' && photoStatus !== 'NEED_PHOTOS') return photoStatus;
+            // Dialog "Unggah foto" (cara main): interceptor sudah armed,
+            // minta aplikasi klik asli tombolnya; input FB yang diklik
+            // sesudahnya dicegat interceptor.
+            if (photosExpected && window.__marketplacePhoto?.phase === 'armed' && resolveControl('unggah').el) return 'PHOTO_UPLOAD_MODAL';
             const preview = resolveControl('preview');
             if (photosExpected && preview.ambiguous) return 'WAITING_PHOTO_PREVIEW';
             if (photosExpected && preview.el) {
-              if (photoStatus !== 'PHOTO_VERIFIED' || !resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
+              if (!resolveControl('simpan').el) return 'WAITING_PHOTO_PREVIEW';
               return 'PHOTO_PREVIEW';
             }
+            if (photosExpected && photoStatus !== 'PHOTO_VERIFIED' && photoStatus !== 'NEED_PHOTOS') return photoStatus;
 
             const morePlaces = resolveControl('morePlaces');
             if (morePlaces.ambiguous) return 'WAITING_SKIP';
@@ -4375,6 +4402,7 @@ ${categoryDiagnostics ? `            }
 
       let loopCount = 0;
       let lastSaveClick = 0;
+      let lastUploadClick = 0;
       let photoUploadStarted = false;
       let photoFailReason = null;
       let locAttempts = 0;
@@ -4599,6 +4627,13 @@ ${categoryDiagnostics ? `            }
             const number = value => Number.isSafeInteger(value) ? value : '?';
             log(`[photo-diag v1] preview=${status === 'PHOTO_VERIFIED' ? 'verified' : 'timeout'} new=${number(evidence?.previews)} expected=${number(evidence?.expected)} input=${evidence ? Number(evidence.connected === true) : '?'} files=${number(evidence?.files)} assigned=${number(evidence?.assigned)}`);
             if (status === 'PHOTO_VERIFIED') log('📤 Foto: pratinjau terverifikasi');
+          }
+          if (status === 'PHOTO_UPLOAD_MODAL') {
+            if (Date.now() - lastUploadClick > 3000) {
+              lastUploadClick = Date.now();
+              const upPt = await safeExec(wv, buildCenterScript('unggah'));
+              if (upPt && realClickWebview(wv, upPt)) log('Klik asli "Unggah foto"');
+            }
           }
           if (status === 'PHOTO_PREVIEW') {
             if (Date.now() - lastSaveClick > 3000) {
