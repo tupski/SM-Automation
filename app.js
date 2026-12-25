@@ -3439,7 +3439,11 @@
       var r = el.getBoundingClientRect();
       var cx = Math.round(r.left + r.width / 2), cy = Math.round(r.top + r.height / 2);
       var hit = document.elementFromPoint(cx, cy) || el;
+      // Handler FB sering nempel di baris pembungkus, bukan teks saran:
+      // kirim event ke hit, elemen, dan leluhurnya sampai 6 tingkat.
       var targets = [hit, el];
+      var anc = el.parentElement;
+      for (var i = 0; anc && i < 6; i++) { targets.push(anc); anc = anc.parentElement; }
       var o = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
       try {
         targets.forEach(function (t) {
@@ -3759,9 +3763,7 @@
         // klik skrip/native/keyboard sampai picker tertutup.
         await realClickWebviewSlow(wv, sug);
         await humanWait(900, sp);
-        if (await stillOnPicker()) {
-          await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
-        }
+        await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
         await humanWait(700, sp);
       }
 
@@ -4262,11 +4264,13 @@ ${categoryDiagnostics ? `                let hidden = 0;
                 if (!controls.length) {
                   const picker = resolveControl('category', scope);
                   if (picker.ambiguous) {
+                    // Resolver ketat ambigu (mis. form sisa percobaan sebelumnya):
+                    // lanjut ke jalur legacy Pilih di bawah, yang tetap
+                    // fail-closed kalau "Pilih" dekat Kategori tidak tunggal.
                     bucket = 'resolver';
 ${categoryDiagnostics ? `                    observeControl(picker.candidateCount, 'inline-custom');
                     observe('control-ambiguous', 'inline-custom', { count: Math.min(9, picker.candidateCount) });
-` : ''}                    return categoryWait('WAITING_CATEGORY_CONTROL', 'ambiguous', null, picker.candidateCount);
-                  }
+` : ''}                  }
                   if (picker.el) { controls = [picker.el]; bucket = 'resolver'; }
                 }
                 if (!controls.length) {
