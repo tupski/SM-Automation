@@ -3683,6 +3683,7 @@
       const w = String(wanted).toLowerCase().replace(/\s+/g, ' ').trim();
 
       const field = await run(inPage(findListingLocationFieldInPage));
+      const beforeText = field ? String(field.text || '').toLowerCase().trim() : '';
       let searchEl = null;
 
       if (!field) {
@@ -3754,11 +3755,17 @@
           const st = await run(inPage(pageStateInPage));
           return !!(st && (st.picker || (!st.isForm && st.inputCount > 0)));
         };
-        await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+        // Klik asli lambat di titik baris teratas dulu, lalu rangkaian
+        // klik skrip/native/keyboard sampai picker tertutup.
+        await realClickWebviewSlow(wv, sug);
+        await humanWait(900, sp);
+        if (await stillOnPicker()) {
+          await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+        }
         await humanWait(700, sp);
       }
 
-      const conf = await run(buildCenterScript('confirm'));
+      const conf = (await run(buildCenterScript('confirm'))) || (await run(buildLegacyCenterScript('confirm')));
       if (conf) {
         realClickWebview(wv, conf);
         await humanWait(1500, sp);
@@ -3773,7 +3780,11 @@
 
       // 4) Verifikasi
       const after = await run(inPage(findListingLocationFieldInPage));
-      const verified = !!(after && locOk(after.text, w));
+      const afterText = after ? String(after.text || '').toLowerCase().trim() : '';
+      // Saran teratas bisa tampil beda dari ketikan (mis. nama kota induk):
+      // berubah dari lokasi awal + mengandung kata target = terpilih.
+      const verified = !!(after && (locOk(after.text, w) ||
+        (afterText && afterText !== beforeText && w.split(' ').some(tok => tok.length >= 3 && afterText.includes(tok)))));
       if (verified) return { ok: true, state: 'TERVERIFIKASI (' + method + ')', shown: after.text };
       return { ok: false, state: 'LOKASI_TIDAK_BERUBAH (' + method + ') tampil="' + (after ? after.text : '') + '"', shown: after ? after.text : '' };
     }
