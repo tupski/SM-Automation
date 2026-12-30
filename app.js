@@ -3730,21 +3730,32 @@
         return null;
       };
       let method = 'nearby';
+      let typedOk = true;
       let option = await findOption(3);
       if (!option) {
         method = 'search';
         if (!searchEl) return { ok: false, state: 'KOLOM_CARI_LOKASI_TIDAK_ADA' };
-        const typed = await focusMarkedAndType(wv, 'data-sm-target', q, sp, 'text');
-        if (!typed.ok) return { ok: false, state: typed.state };
-        // Enter agar hasil pencarian lokasi terbuka/terfilter, lalu tunggu saran.
-        sendKey(wv, 'Enter');
-        await humanWait(1200, sp);
-        option = await findOption(8);
-        if (!option) {
-          sendKey(wv, 'Down');
-          await humanWait(600, sp);
-          option = await findOption(4);
+        let typed = await focusMarkedAndType(wv, 'data-sm-target', q, sp, 'text');
+        if (!typed.ok) {
+          // FB membuat ulang kolom pencarian: tandai ulang lalu ketik sekali lagi.
+          searchEl = await run(inPage(findPickerSearchInputInPage)) ||
+            await run(`(${findLocationSearchInputInPage.toString()})(${marketplaceControl.toString()})`);
+          if (searchEl) typed = await focusMarkedAndType(wv, 'data-sm-target', q, sp, 'text');
         }
+        typedOk = typed.ok;
+        if (typed.ok) {
+          // Enter agar hasil pencarian lokasi terbuka/terfilter, lalu tunggu saran.
+          sendKey(wv, 'Enter');
+          await humanWait(1200, sp);
+          option = await findOption(8);
+          if (!option) {
+            sendKey(wv, 'Down');
+            await humanWait(600, sp);
+            option = await findOption(4);
+          }
+        }
+        // Ketik gagal: lanjut ke jalur longgar di bawah, saran bawaan
+        // halaman Ubah Lokasi sering sudah memuat lokasi target.
       }
       if (option?.hit && realClickWebview(wv, option)) {
         await humanWait(700, sp);
@@ -3753,7 +3764,9 @@
         // target, di bawah kolom cari) + klik sampai terpilih.
         method = 'search-longgar';
         // Habis Enter, pilih saran paling atas (hasil teratas pencarian).
-        let sug = await waitTopSuggestion(run, sp, wanted, false);
+        // Kalau ketik gagal, cari saran yang cocok target, bukan paling atas.
+        let sug = typedOk ? await waitTopSuggestion(run, sp, wanted, false)
+          : await run(inPage(findLocationSuggestionInPage, wanted));
         if (!sug) {
           for (let i = 0; i < 6 && !sug; i++) {
             sug = await run(inPage(findLocationSuggestionInPage, wanted));
@@ -3773,11 +3786,13 @@
         };
         // Keyboard dulu: combobox FB sering hanya menerima Down+Enter
         // untuk memilih saran teratas; klik titik baris tidak menempel.
-        sendKey(wv, 'Down');
-        await humanWait(500, sp);
-        sendKey(wv, 'Enter');
-        await humanWait(1200, sp);
-        method += '+kb';
+        if (typedOk) {
+          sendKey(wv, 'Down');
+          await humanWait(500, sp);
+          sendKey(wv, 'Enter');
+          await humanWait(1200, sp);
+          method += '+kb';
+        }
         if (await stillOnPicker()) {
           await realClickWebviewSlow(wv, sug);
         }
