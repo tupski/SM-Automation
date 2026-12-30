@@ -3744,15 +3744,10 @@
         }
         typedOk = typed.ok;
         if (typed.ok) {
-          // Enter agar hasil pencarian lokasi terbuka/terfilter, lalu tunggu saran.
-          sendKey(wv, 'Enter');
-          await humanWait(1200, sp);
+          // Tanpa Enter: Enter menutup picker sebelum saran dipilih.
+          // Tunggu saran terfilter muncul dari ketikan saja.
+          await humanWait(1500, sp);
           option = await findOption(8);
-          if (!option) {
-            sendKey(wv, 'Down');
-            await humanWait(600, sp);
-            option = await findOption(4);
-          }
         }
         // Ketik gagal: lanjut ke jalur longgar di bawah, saran bawaan
         // halaman Ubah Lokasi sering sudah memuat lokasi target.
@@ -3787,6 +3782,7 @@
         // Keyboard dulu: combobox FB sering hanya menerima Down+Enter
         // untuk memilih saran teratas; klik titik baris tidak menempel.
         if (typedOk) {
+          try { wv.focus(); } catch (e) {}
           sendKey(wv, 'Down');
           await humanWait(500, sp);
           sendKey(wv, 'Enter');
@@ -3795,9 +3791,11 @@
         }
         if (await stillOnPicker()) {
           await realClickWebviewSlow(wv, sug);
+          await humanWait(900, sp);
+          if (await stillOnPicker()) {
+            await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+          }
         }
-        await humanWait(900, sp);
-        await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
         await humanWait(700, sp);
       }
 
