@@ -3112,6 +3112,19 @@
         ' form=' + (heads.indexOf('tawaran baru') > -1 ? 1 : 0);
     }
 
+    // Dump kandidat kolom lokasi di form (untuk diag setelah kembali dari picker)
+    function locationFieldDiagInPage() {
+      function norm(v) { return String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+      var out = [];
+      Array.from(document.querySelectorAll('input,select,textarea,[role="button"],[role="combobox"]')).forEach(function (e) {
+        var r = e.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
+        var v = norm(e.value || e.textContent || e.getAttribute('aria-label') || '');
+        if (v) out.push(e.tagName + '="' + v.slice(0, 50) + '"@' + Math.round(r.top));
+      });
+      return out.slice(0, 12).join(' | ') || '(kosong)';
+    }
+
     // Kolom "Lokasi" pada form Tawaran Baru.
     // Dipilih berdasarkan POSISI: elemen interaktif yang tepat di bawah label "Lokasi"
     // dan di atas label berikutnya (Keterangan), supaya tidak pernah tertukar dengan kolom Harga/Judul.
@@ -3833,12 +3846,20 @@
         };
         await diag('sebelum-klik', sug);
         if (await stillOnPicker()) {
-          await realClickWebviewSlow(wv, sug);
-          await humanWait(900, sp);
-          await diag('sesudah-klik-baris', sug);
+          // Klik skrip pada elemen role=button baris saran dulu: klik asli
+          // terbukti menutup picker tanpa menerapkan pilihan (log 19:30).
+          const scriptRes = await run(inPage(clickMarkedSuggestionInPage));
+          if (log) log('[lokasi-diag] klik-skrip: ' + scriptRes);
+          await humanWait(1100, sp);
+          await diag('sesudah-klik-skrip', sug);
           if (await stillOnPicker()) {
-            await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
-            await diag('sesudah-rangkaian-klik', sug);
+            await realClickWebviewSlow(wv, sug);
+            await humanWait(900, sp);
+            await diag('sesudah-klik-baris', sug);
+            if (await stillOnPicker()) {
+              await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+              await diag('sesudah-rangkaian-klik', sug);
+            }
           }
         }
         await humanWait(700, sp);
@@ -3857,9 +3878,17 @@
         await humanWait(800, sp);
       }
 
-      // 4) Verifikasi
-      const after = await run(inPage(findListingLocationFieldInPage));
-      const afterText = after ? String(after.text || '').toLowerCase().trim() : '';
+      // 4) Verifikasi: pilihan bisa menempel asinkron, cek ulang s.d. ~3 detik
+      let after = null, afterText = '';
+      for (let i = 0; i < 6; i++) {
+        after = await run(inPage(findListingLocationFieldInPage));
+        afterText = after ? String(after.text || '').toLowerCase().trim() : '';
+        if (after && (locOk(after.text, w) || (afterText && afterText !== beforeText))) break;
+        await humanWait(500, sp);
+      }
+      if (log) {
+        try { log('[lokasi-diag] sesudah-kembali-form: ' + await run(inPage(locationFieldDiagInPage))); } catch (e) {}
+      }
       // Saran teratas bisa tampil beda dari ketikan (mis. nama kota induk):
       // berubah dari lokasi awal + mengandung kata target = terpilih.
       const verified = !!(after && (locOk(after.text, w) ||
@@ -4958,7 +4987,22 @@ ${categoryDiagnostics ? `            }
           photoReuploadDone = true;
           photoUploadStarted = false;
           log('🖼 Foto hilang dari form (setelah kategori/lokasi) — unggah ulang sekali sebelum publikasi');
-          await safeExec(wv, 'window.__marketplacePhoto = null; window.__smPendingPhoto = null; document.querySelectorAll("[data-sm-photo-target]").forEach(el => el.removeAttribute("data-sm-photo-target"));', 4000);
+          // Kosongkan input file lama (filesLen=1) supaya probe unggah ulang
+          // tidak menolaknya sebagai photo-input-not-usable.
+          const cleared = await safeExec(wv, `(() => {
+            window.__marketplacePhoto = null; window.__smPendingPhoto = null;
+            document.querySelectorAll("[data-sm-photo-target]").forEach(el => el.removeAttribute("data-sm-photo-target"));
+            let n = 0;
+            document.querySelectorAll('input[type="file"]').forEach(el => {
+              try { el.value = ''; } catch (e) {}
+              try { el.files = new DataTransfer().files; } catch (e) {}
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              n++;
+            });
+            return n;
+          })()`, 4000);
+          log('🖼 Input foto lama dikosongkan: ' + (cleared == null ? '?' : cleared));
         }
         if (status === 'PHOTO_FAILED') { photoFailReason = 'photo-preview-timeout'; log('❌ Jumlah pratinjau foto tidak terverifikasi. Tidak dipublikasikan.'); result = 'GAGAL: foto'; break; }
         if (status === 'SKIPPED') { result = 'GAGAL: form publikasi tidak tersedia'; break; }
