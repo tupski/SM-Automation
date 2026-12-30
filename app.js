@@ -3332,11 +3332,12 @@
         await humanWait(1100, sp);
         if (!(await stillOnPicker())) return { picked: true, method };
 
-        // 2) klik native tanpa dikali zoom (koordinat sudah dalam CSS px halaman)
+        // 2) klik native, koordinat halaman dikali zoom aktif
         if (sug && typeof wv.sendInputEvent === 'function') {
           try {
             const _snap = smSnapFocus(wv);
-            const px = Math.round(sug.x), py = Math.round(sug.y);
+            const z = wv.__zoom || 1;
+            const px = Math.round(sug.x * z), py = Math.round(sug.y * z);
             wv.sendInputEvent({ type: 'mouseMove', x: px, y: py });
             await sleep(120);
             wv.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'left', clickCount: 1 });
@@ -3345,6 +3346,17 @@
             smRestoreFocus(_snap, wv);
           } catch (e) {}
           method += '+native';
+          await humanWait(1100, sp);
+          if (!(await stillOnPicker())) return { picked: true, method };
+          // 2b) sentuhan: UI mobile FB kadang hanya merespons touch
+          try {
+            const z = wv.__zoom || 1;
+            const px = Math.round(sug.x * z), py = Math.round(sug.y * z);
+            wv.sendInputEvent({ type: 'touchStart', touchPoints: [{ x: px, y: py, id: 1 }] });
+            await sleep(90);
+            wv.sendInputEvent({ type: 'touchEnd', touchPoints: [] });
+          } catch (e) {}
+          method += '+touch';
           await humanWait(1100, sp);
           if (!(await stillOnPicker())) return { picked: true, method };
         }
@@ -3748,7 +3760,7 @@
             if (!sug) await humanWait(700, sp);
           }
         }
-        if (sug?.text) method += ': ' + String(sug.text).slice(0, 60);
+        if (sug?.text) method += ': ' + String(sug.text).slice(0, 60) + ' @' + sug.x + ',' + sug.y + ' z=' + (wv.__zoom || 1);
         if (!sug) {
           // Enter mungkin sudah memilih & kembali ke form: verifikasi dulu.
           const afterEnter = await run(inPage(findListingLocationFieldInPage));
@@ -4945,7 +4957,9 @@ ${categoryDiagnostics ? `            }
             setCardState(acc.id, 'error', 'Perlu tindakan · selesaikan form Marketplace secara manual');
             return { okCount, failCount, status: 'category-manual-required' };
           }
-          if (res === 'OK' || res === 'CANCELLED' || res === 'GAGAL: foto') break;
+          // Gagal lokasi/foto tidak diulang dari awal: hasilnya akan sama,
+          // langsung ketahuan di percobaan pertama.
+          if (res === 'OK' || res === 'CANCELLED' || res === 'GAGAL: foto' || res === 'GAGAL: lokasi') break;
 
           if (res === 'NOT_LOGGED_IN') {
             if (ctx.requireReady) {
