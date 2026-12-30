@@ -3089,6 +3089,29 @@
       return { isForm: isForm, picker: pickerHead, input: pt, inputCount: inputs.length };
     }
 
+    // Diagnostik picker lokasi di titik saran: elemen yang benar-benar
+    // kena titik klik + leluhurnya, nilai kolom cari, status halaman.
+    function locationPickerDiagInPage(x, y) {
+      function norm(v) { return String(v || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+      function desc(el) {
+        if (!el) return 'null';
+        var cls = String(el.className || '').replace(/\s+/g, '.').slice(0, 40);
+        return el.tagName + (el.getAttribute && el.getAttribute('role') ? '[role=' + el.getAttribute('role') + ']' : '') +
+          (cls ? '.' + cls : '') + ' "' + norm(el.innerText || el.textContent).slice(0, 40) + '"';
+      }
+      var hit = document.elementFromPoint(x, y);
+      var chain = [];
+      var cur = hit;
+      for (var i = 0; cur && i < 5; i++, cur = cur.parentElement) chain.push(desc(cur));
+      var inp = document.querySelector('[data-sm-target="1"]') ||
+        document.querySelector('input[type="search"], input[placeholder*="Lokasi"], input[aria-label*="Lokasi"]');
+      var heads = Array.from(document.querySelectorAll('div,span,h1,h2')).map(function (e) { return norm(e.textContent); });
+      return 'hit=' + desc(hit) + ' | leluhur: ' + chain.slice(1).join(' < ') +
+        ' | kolom-cari="' + (inp ? String(inp.value || '') : '(tidak ada)') + '"' +
+        ' | picker=' + (heads.indexOf('ubah lokasi') > -1 ? 1 : 0) +
+        ' form=' + (heads.indexOf('tawaran baru') > -1 ? 1 : 0);
+    }
+
     // Kolom "Lokasi" pada form Tawaran Baru.
     // Dipilih berdasarkan POSISI: elemen interaktif yang tepat di bawah label "Lokasi"
     // dan di atas label berikutnya (Keterangan), supaya tidak pernah tertukar dengan kolom Harga/Judul.
@@ -3279,7 +3302,18 @@
       Array.from(document.querySelectorAll('[data-sm-sug]')).forEach(function (x) { x.removeAttribute('data-sm-sug'); });
       el.setAttribute('data-sm-sug', '1');
       var r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), text: norm(el.innerText || el.textContent), matched: matched };
+      // Baris saran selebar layar; handler klik FB di pembungkus baris,
+      // bukan teks terdalam. Klik tengah baris, bukan tengah teks.
+      var row = el, anc = el.parentElement;
+      for (var i = 0; anc && i < 6; i++, anc = anc.parentElement) {
+        var ar = anc.getBoundingClientRect();
+        if (ar.width > row.getBoundingClientRect().width && ar.height <= 110 &&
+            norm(anc.innerText || anc.textContent).length <= 140) row = anc;
+      }
+      var rr = row.getBoundingClientRect();
+      return { x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2),
+        innerX: Math.round(r.left + r.width / 2), innerY: Math.round(r.top + r.height / 2),
+        text: norm(el.innerText || el.textContent), matched: matched };
     }
 
     // Tunggu daftar hasil berhenti berubah (teks teratas sama dua kali berturut-turut), lalu ambil yang teratas
@@ -3440,7 +3474,16 @@
       el.setAttribute('data-sm-sug', '1');
       try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
       var r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), text: norm(el.innerText || el.textContent) };
+      var row = el, anc = el.parentElement;
+      for (var i = 0; anc && i < 6; i++, anc = anc.parentElement) {
+        var ar = anc.getBoundingClientRect();
+        if (ar.width > row.getBoundingClientRect().width && ar.height <= 110 &&
+            norm(anc.innerText || anc.textContent).length <= 140) row = anc;
+      }
+      var rr = row.getBoundingClientRect();
+      return { x: Math.round(rr.left + rr.width / 2), y: Math.round(rr.top + rr.height / 2),
+        innerX: Math.round(r.left + r.width / 2), innerY: Math.round(r.top + r.height / 2),
+        text: norm(el.innerText || el.textContent) };
     }
 
     // Klik saran lewat skrip: pakai elemen yang benar-benar berada di titik tengah baris saran
@@ -3693,7 +3736,11 @@
       return { x, y, hit: el.contains(document.elementFromPoint(x, y)) };
     }
 
-    async function selectListingLocation(wv, wanted, sp, query) {
+    async function selectListingLocation(wv, wanted, sp, query, log) {
+      const diag = async (label, sug) => {
+        if (!log || !sug) return;
+        try { log(`[lokasi-diag] ${label} @${sug.x},${sug.y}: ` + await run(inPage(locationPickerDiagInPage, sug.x, sug.y))); } catch (e) {}
+      };
       const q = query || wanted;
       const run = code => safeExec(wv, code, 15000);
       const w = String(wanted).toLowerCase().replace(/\s+/g, ' ').trim();
@@ -3784,11 +3831,14 @@
           const st = await run(inPage(pageStateInPage));
           return !!(st && (st.picker || (!st.isForm && st.inputCount > 0)));
         };
+        await diag('sebelum-klik', sug);
         if (await stillOnPicker()) {
           await realClickWebviewSlow(wv, sug);
           await humanWait(900, sp);
+          await diag('sesudah-klik-baris', sug);
           if (await stillOnPicker()) {
             await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
+            await diag('sesudah-rangkaian-klik', sug);
           }
         }
         await humanWait(700, sp);
@@ -4478,6 +4528,20 @@ ${categoryDiagnostics ? `                observe('selection-verified', categoryP
               if (normNl(titleEl.value) !== normNl(targetTitle) ||
                   (descEl && normNl(descEl.value) !== normNl(targetDesc))) return 'WAITING_LISTING_VALUES';
               if (photoStatus !== 'PHOTO_VERIFIED') return photoStatus;
+              // Foto terverifikasi di awal bisa hilang setelah navigasi
+              // Ubah Kategori/Ubah Lokasi (form diganti FB). Status fase
+              // 'verified' adalah cache, bukan bukti ubin masih ada:
+              // cek DOM sesaat sebelum publikasi.
+              if (photosExpected) {
+                const validation = Array.from(document.querySelectorAll('div, span'))
+                  .some(el => isVisible(el) && /^(pilih foto untuk melanjutkan\.?|please (add|choose) a photo.*)$/i
+                    .test((el.innerText ?? el.textContent ?? '').trim()));
+                const state = window.__marketplacePhoto;
+                const snap = state ? photoPreviewSnapshot(state) : null;
+                const tiles = snap && state.baseline
+                  ? [...snap].filter(src => !state.baseline.has(src)).length : -1;
+                if (validation || tiles === 0) return 'PHOTO_MISSING_AT_PUBLISH';
+              }
 
               const pubBtn = resolveControl('publish', titleEl.form || document).el;
 
@@ -4585,6 +4649,7 @@ ${categoryDiagnostics ? `            }
       let lastSaveClick = 0;
       let lastUploadClick = 0;
       let photoUploadStarted = false;
+      let photoReuploadDone = false;
       let photoFailReason = null;
       let locAttempts = 0;
       let locVerifyFails = 0;
@@ -4620,6 +4685,7 @@ ${categoryDiagnostics ? `            }
           if (dispatched && dispatched !== 'SUBMIT_DISPATCHED') {
             result = dispatched.startsWith('WAITING_CATEGORY_')
               ? 'CATEGORY_MANUAL_REQUIRED'
+              : dispatched === 'PHOTO_MISSING_AT_PUBLISH' ? 'GAGAL: foto'
               : 'GAGAL: form berubah sebelum publikasi';
             break;
           }
@@ -4768,7 +4834,7 @@ ${categoryDiagnostics ? `            }
             } catch (e) {}
             // Selalu ketik PERSIS seperti di Excel (tidak ada variasi "kata pertama" / "sebelum koma")
             const locQuery = String(d.location).trim();
-            const res = await withTimeout(selectListingLocation(wv, d.location, sp, locQuery), Math.round(70000 * sp.mult) + 30000, { ok: false, state: 'TIMEOUT_LOKASI' });
+            const res = await withTimeout(selectListingLocation(wv, d.location, sp, locQuery, log), Math.round(70000 * sp.mult) + 30000, { ok: false, state: 'TIMEOUT_LOKASI' });
             ACC_STATE[acc.id].locFails = res.ok ? 0 : (ACC_STATE[acc.id].locFails || 0) + 1;
             if (res.ok) {
               await safeExec(wv, "window.__locationDone = true; sessionStorage.setItem('__smLocDone', '1');");
@@ -4882,6 +4948,18 @@ ${categoryDiagnostics ? `            }
           }
         }
 
+        if (status === 'PHOTO_MISSING_AT_PUBLISH') {
+          if (photoReuploadDone) {
+            photoFailReason = 'photo-missing-at-publish';
+            log('❌ Foto tetap tidak ada di form sebelum publikasi. Tidak dipublikasikan.');
+            result = 'GAGAL: foto';
+            break;
+          }
+          photoReuploadDone = true;
+          photoUploadStarted = false;
+          log('🖼 Foto hilang dari form (setelah kategori/lokasi) — unggah ulang sekali sebelum publikasi');
+          await safeExec(wv, 'window.__marketplacePhoto = null; window.__smPendingPhoto = null; document.querySelectorAll("[data-sm-photo-target]").forEach(el => el.removeAttribute("data-sm-photo-target"));', 4000);
+        }
         if (status === 'PHOTO_FAILED') { photoFailReason = 'photo-preview-timeout'; log('❌ Jumlah pratinjau foto tidak terverifikasi. Tidak dipublikasikan.'); result = 'GAGAL: foto'; break; }
         if (status === 'SKIPPED') { result = 'GAGAL: form publikasi tidak tersedia'; break; }
         if (status === 'ALL_DONE') { result = 'GAGAL: tombol Publikasikan tidak ditemukan'; break; }
