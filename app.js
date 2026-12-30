@@ -3771,9 +3771,16 @@
           const st = await run(inPage(pageStateInPage));
           return !!(st && (st.picker || (!st.isForm && st.inputCount > 0)));
         };
-        // Klik asli lambat di titik baris teratas dulu, lalu rangkaian
-        // klik skrip/native/keyboard sampai picker tertutup.
-        await realClickWebviewSlow(wv, sug);
+        // Keyboard dulu: combobox FB sering hanya menerima Down+Enter
+        // untuk memilih saran teratas; klik titik baris tidak menempel.
+        sendKey(wv, 'Down');
+        await humanWait(500, sp);
+        sendKey(wv, 'Enter');
+        await humanWait(1200, sp);
+        method += '+kb';
+        if (await stillOnPicker()) {
+          await realClickWebviewSlow(wv, sug);
+        }
         await humanWait(900, sp);
         await clickSuggestionUntilPicked(wv, run, sp, sug, stillOnPicker, wanted, null);
         await humanWait(700, sp);
