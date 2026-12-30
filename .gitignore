@@ -27,3 +27,17 @@ secrets/
 *.[xX][lL][tT]
 *.[xX][lL][tT][xXmM]
 ~$*
+
+# File sementara editor
+*.swp
+
+# File sistem
+.DS_Store
+
+# File konfigurasi IDE/editor
+.vscode/
+
+# File konfigurasi proyek
+.idea/
+.gemini/
+.impeccable/

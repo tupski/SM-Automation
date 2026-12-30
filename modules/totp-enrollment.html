@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="id">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Penyiapan TOTP Lokal</title>
+<style>
+ body { font: 16px system-ui, sans-serif; margin: 20px; }
+ button, input { font: inherit; padding: 6px 12px; }
+ label { display: block; margin-bottom: 6px; }
+ img { display: block; margin: 12px 0; }
+ [hidden] { display: none; }
+ :focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+</style>
+<main>
+ <h1>Penyiapan TOTP Lokal</h1>
+ <p id="account"></p>
+ <form id="enrollment" novalidate>
+  <div id="generated" hidden>
+   <p>Pindai QR dengan aplikasi autentikator, lalu konfirmasi jika sudah ditambahkan.</p>
+   <img id="qr" alt="Kode QR penyiapan autentikator" width="180" height="180">
+  </div>
+  <div id="manual" hidden>
+   <label for="secret">Secret Base32 dari penyedia akun</label>
+   <input id="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false" aria-describedby="status">
+  </div>
+  <p id="status" role="alert"></p>
+  <button id="confirm" type="submit" disabled>Konfirmasi dan simpan</button>
+  <button id="cancel" type="button" autofocus>Batal</button>
+ </form>
+</main>
+</html>

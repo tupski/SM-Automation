@@ -1,10 +1,10 @@
 {
-  "name": "fb-lite-grid-app-final",
-  "version": "1.0.0",
+  "name": "smm-automation",
+  "version": "1.2.1",
   "description": "Facebook Lite Multi-Session Automation with Electron",
   "main": "main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "node scripts/start-electron.cjs"
   },
   "keywords": [],
   "author": "",

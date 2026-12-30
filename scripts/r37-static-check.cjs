@@ -1,0 +1,10 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const html = fs.readFileSync('index.html', 'utf8');
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+const duplicates = ids.filter((id, index) => ids.indexOf(id) !== index);
+const refs = [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/gi)].map(match => match[1]);
+const localRefs = refs.filter(ref => !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(ref));
+const missing = localRefs.filter(ref => !fs.existsSync(path.resolve(ref)));
+console.log(JSON.stringify({ ids: ids.length, duplicates, localRefs, missing }, null, 2));
+if (duplicates.length || missing.length) process.exitCode = 1;
