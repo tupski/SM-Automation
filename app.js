@@ -4310,8 +4310,9 @@ ${categoryDiagnostics ? `                    observeControl(picker.candidateCoun
                   });
                 }
                 if (bucket === 'none' && controls.length) bucket = 'nearby';
-                if (!controls.length) {
-                  // Fallback jalur lama (branch main): baris kategori FB mobile
+                if (controls.length !== 1) {
+                  // Fallback jalur lama (branch main), juga saat resolver ketat
+                  // ambigu (controls=2 dari form sisa): baris kategori FB mobile
                   // tampil sebagai label "Kategori" + elemen "Pilih" (div/span,
                   // sering di luar <form> judul/harga), bukan kontrol berlabel
                   // kategori, sehingga resolver ketat di atas tidak menemukannya
@@ -4624,7 +4625,7 @@ ${categoryDiagnostics ? `            }
             categoryWaitSince = Date.now();
             log('Menunggu kategori terverifikasi sebelum melanjutkan antrean.');
           }
-          if (Date.now() - categoryWaitSince >= Math.max(45000, 75000 * sp.mult)) {
+          if (Date.now() - categoryWaitSince >= Math.max(20000, 25000 * sp.mult)) {
             result = 'CATEGORY_MANUAL_REQUIRED';
             break;
           }
