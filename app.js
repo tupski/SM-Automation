@@ -3916,9 +3916,9 @@
       const run = code => safeExec(wv, code, 15000);
       let done = false;
       for (let i = 0; i < 15 && !done; i++) {
-        await humanWait(1500, sp);
+        await humanWait(i === 0 ? 600 : 1500, sp);
         try {
-          const lew = await run(buildCenterScript('lewati'));
+          const lew = (await run(buildCenterScript('lewati'))) || (await run(buildLegacyCenterScript('lewati')));
           if (lew) {
             realClickWebview(wv, lew);
             logPhoto(accName, 'Klik "Lewati" (tawaran ke grup)');
@@ -4699,9 +4699,21 @@ ${categoryDiagnostics ? `            }
         }
 
         if (status === 'READY_TO_SUBMIT') {
-          const confirmation = `Array.from(document.querySelectorAll('[role="status"], [role="alert"]')).some(el =>
-            el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible' &&
-            /^(listing published|your listing (?:was|has been) published|tawaran (?:berhasil|telah) dipublikasikan)[.!]?$/i.test(el.textContent.trim()))`;
+          // Konfirmasi terbit: teks status ATAU halaman tawaran grup
+          // ("Tawarkan di lebih banyak tempat" + Lewati/Bagikan) — halaman
+          // itu hanya muncul setelah iklan benar-benar terbit.
+          const confirmation = `(() => {
+            const vis = el => el.getClientRects().length > 0 && getComputedStyle(el).visibility === 'visible';
+            const published = Array.from(document.querySelectorAll('[role="status"], [role="alert"]')).some(el =>
+              vis(el) && /^(listing published|your listing (?:was|has been) published|tawaran (?:berhasil|telah) dipublikasikan)[.!]?$/i.test(el.textContent.trim()));
+            if (published) return 'published';
+            const texts = Array.from(document.querySelectorAll('div, span, button, a, [role="button"], h1, h2'))
+              .filter(vis).map(el => String(el.innerText || el.textContent || '').toLowerCase().replace(/\\s+/g, ' ').trim());
+            const groupPage = texts.some(t => t === 'tawarkan di lebih banyak tempat' ||
+              t.startsWith('anda bisa menawarkan di hingga')) ||
+              (texts.includes('lewati') && texts.includes('bagikan'));
+            return groupPage ? 'group' : false;
+          })()`;
           const beforeSubmit = await safeExec(wv, confirmation, 5000);
           if (beforeSubmit !== false) {
             result = 'GAGAL: konfirmasi publikasi tidak siap';
@@ -4720,8 +4732,9 @@ ${categoryDiagnostics ? `            }
           }
           const confirmUntil = Date.now() + 20000;
           while (!run.cancelled && Date.now() < confirmUntil) {
-            if (await safeExec(wv, confirmation, 4000).catch(() => null) === true) {
-              log('✅ Dipublikasikan');
+            const conf = await safeExec(wv, confirmation, 4000).catch(() => null);
+            if (conf === 'published' || conf === 'group') {
+              log(conf === 'group' ? '✅ Dipublikasikan (halaman tawaran grup)' : '✅ Dipublikasikan');
               result = 'OK';
               break;
             }
