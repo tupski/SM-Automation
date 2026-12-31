@@ -15,5 +15,8 @@
   "devDependencies": {
     "electron": "^28.2.0",
     "electron-builder": "^24.9.0"
+  },
+  "allowScripts": {
+    "electron": true
   }
 }
